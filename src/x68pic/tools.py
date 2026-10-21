@@ -2,7 +2,7 @@
 
 import enum
 import io
-from typing import BinaryIO, Optional, Union
+from typing import BinaryIO
 
 import numpy as np
 
@@ -21,7 +21,7 @@ class BitStream:
     :var size: 読み書きしたビット数
     """
 
-    def __init__(self, buf: Union[BinaryIO, bytes]):
+    def __init__(self, buf: BinaryIO | bytes):
         if isinstance(buf, bytes):
             buf = io.BytesIO(buf)
         self.buf = buf
@@ -34,7 +34,7 @@ class BitStream:
         self.size += bits
         if len(self.temp) >= 8:
             n = len(self.temp) & -8
-            bytes = int(self.temp[:n], base=2).to_bytes(n >> 3)
+            bytes = int(self.temp[:n], base=2).to_bytes(n >> 3, "big")
             self.buf.write(bytes)
             self.temp = self.temp[n:]
 
@@ -44,7 +44,7 @@ class BitStream:
             blob = self.buf.read(req_bytes)
             if len(blob) != req_bytes:
                 raise EOFError(f"Failed to read required {req_bytes} bytes.")
-            value = int.from_bytes(blob)
+            value = int.from_bytes(blob, "big")
             self.temp += f"{value:0{req_bytes * 8}b}"
         self.size += bits
         part, self.temp = self.temp[:bits], self.temp[bits:]
@@ -160,9 +160,11 @@ def decode_color(color: np.ndarray, format: str, *, order: str = "rgb") -> np.nd
 
 
 def encode_color(
-    im: np.ndarray, format: str, *,
+    im: np.ndarray,
+    format: str,
+    *,
     order: str = "rgb",
-    dither: Optional[Dither] = None,
+    dither: Dither | None = None,
 ) -> np.ndarray:
     """NumPy画像を任意のカラーコードへエンコードします
 
@@ -199,7 +201,7 @@ def encode_color(
         }
         f = dither_funcs[dither]
         for ch in "rgb":
-            rgb[ch] = f(rgb[ch], colorf[ch].bits)  # type: ignore
+            rgb[ch] = f(rgb[ch], colorf[ch].bits)
 
     dtype = np.uint32 if bits > 16 else (np.uint16 if bits > 8 else np.uint8)
 
@@ -323,10 +325,7 @@ def bayer_matrix(n):
         return np.array([[0]])
     prev = bayer_matrix(n // 2)
     t = prev * 4
-    return np.block([
-        [t + 0, t + 2],
-        [t + 3, t + 1]
-    ])
+    return np.block([[t + 0, t + 2], [t + 3, t + 1]])
 
 
 def bayer_dither_color(image: np.ndarray, bits: int, size: int = 4) -> np.ndarray:
@@ -363,8 +362,7 @@ def bayer_dither_color(image: np.ndarray, bits: int, size: int = 4) -> np.ndarra
     norm = image.astype(np.float32) / 255.0
 
     # RGB 各チャンネルに同じ threshold を適用（Broadcast）
-    dithered = np.floor(
-        norm * levels + threshold[..., None]).clip(0, levels - 1)
+    dithered = np.floor(norm * levels + threshold[..., None]).clip(0, levels - 1)
 
     # 0〜255 に戻す
     return (dithered * step).astype(np.uint8)
