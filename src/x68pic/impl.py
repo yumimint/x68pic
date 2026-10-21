@@ -1,7 +1,8 @@
 import enum
 import io
 from collections import namedtuple
-from typing import Any, BinaryIO, Callable, Optional, Sequence, Union
+from collections.abc import Callable, Sequence
+from typing import Any, BinaryIO
 
 import numpy as np
 from PIL import Image
@@ -25,20 +26,21 @@ class MachineType(enum.Enum):
     GP = 15  # general purpose
 
 
-IMG = Union[Image.Image, np.ndarray]
-PICH = namedtuple(
-    "PICH", "comment mode type bpp width height sx sy aw ah pal_bits")
+IMG = Image.Image | np.ndarray
+PICHeader = namedtuple(
+    "PICHeader", "comment mode type bpp width height sx sy aw ah pal_bits"
+)
 
 
-def header(buf: Union[BinaryIO, bytes]) -> PICH:
+def header(buf: BinaryIO | bytes) -> PICHeader:
     return _read_header(BitStream(buf))
 
 
 def decode(
-    buf: Union[BinaryIO, bytes],
-    type: Optional[str] = "pil",
-    aux_out: Optional[dict[str, Any]] = None,
-) -> Optional[IMG]:
+    buf: BinaryIO | bytes,
+    type: str | None = "pil",
+    aux_out: dict[str, Any] | None = None,
+) -> IMG | None:
     """
     PIC画像ファイルをデコードします
 
@@ -93,8 +95,7 @@ def decode(
 
 
 def _decode_body(hd, bs, aux_out):
-    dtype = np.uint8 if hd.bpp <= 8 else (
-        np.uint16 if hd.bpp <= 16 else np.uint32)
+    dtype = np.uint8 if hd.bpp <= 8 else (np.uint16 if hd.bpp <= 16 else np.uint32)
     pixel = np.zeros((hd.height, hd.width), dtype=dtype)
 
     format = _FORMATS[hd.type][hd.bpp]
@@ -104,8 +105,7 @@ def _decode_body(hd, bs, aux_out):
         m = hd.pal_bits or 0
         n = (m * 3) or 16
         pal_format = "g5r5b5i1" if m == 0 else f"g{m}r{m}b{m}"
-        pal = np.array([bs.read(n)
-                       for _ in range(1 << hd.bpp)], dtype=np.uint32)
+        pal = np.array([bs.read(n) for _ in range(1 << hd.bpp)], dtype=np.uint32)
         aux_out["pal"] = pal
         aux_out["pal_format"] = pal_format
     else:
@@ -139,14 +139,14 @@ def _decode_body(hd, bs, aux_out):
 def encode(
     buf: BinaryIO,
     im: IMG,
-    order: Optional[str] = None,
-    pal: Optional[Sequence[int]] = None,
+    order: str | None = None,
+    pal: Sequence[int] | None = None,
     *,
-    bpp: Optional[int] = None,
-    comment: Optional[Union[str, bytes]] = None,
-    type: Optional[Union[MachineType, int]] = None,
-    mode: Optional[int] = None,
-    dither: Optional[Dither] = None,
+    bpp: int | None = None,
+    comment: str | bytes | None = None,
+    type: MachineType | int | None = None,
+    mode: int | None = None,
+    dither: Dither | None = None,
     pal_bits: int = 0,
 ):
     """画像をPIC形式でエンコードします
@@ -201,7 +201,7 @@ def encode(
     # 機種type選定
     if type is None:
         for mtype, md in _FORMATS.items():
-            if bpp in md.keys():
+            if bpp in md:
                 type = mtype
                 break
         else:
@@ -270,7 +270,7 @@ def encode(
     bs.flush()
 
 
-def _regurate_image(im, pal, order):
+def _regurate_image(im: IMG, pal, order):
     if isinstance(im, np.ndarray):
         if im.dtype != np.uint8:
             raise ValueError("image must be uint8")
@@ -280,7 +280,7 @@ def _regurate_image(im, pal, order):
         im = np.asarray(im)
         order = order or "rgb"
     else:
-        raise ValueError("image must be Pillow or NumPy image")
+        raise TypeError("image must be Pillow or NumPy image")
 
     if im.ndim == 2 and pal is None:
         raise ValueError("Indexed color images require a palette")
@@ -290,7 +290,7 @@ def _regurate_image(im, pal, order):
     return im, pal, order
 
 
-def split_pic(buf: Union[BinaryIO, bytes]) -> tuple[bytes, bytes]:
+def split_pic(buf: BinaryIO | bytes) -> tuple[bytes, bytes]:
     """
     PICファイルをヘッダと本体に分割します
 
@@ -432,7 +432,7 @@ class _ColorCache:
 
     def put(self, color: int) -> int:
         """新しい色をキャッシュに登録"""
-        self.color_p = self.color_p.prev
+        self.color_p = self.color_p.prev  # ty: ignore[unresolved-attribute]
         self.color_p.color = color
         return color
 
@@ -481,7 +481,7 @@ def _decode_length(read_bit: Callable) -> int:
     return x
 
 
-def _read_header(bs: BitStream) -> PICH:
+def _read_header(bs: BitStream) -> PICHeader:
     """BitStreamからPICのヘッダを読み出します
 
     :param bs: BitStream
@@ -522,7 +522,7 @@ def _read_header(bs: BitStream) -> PICH:
 
     comment_ = comment.decode(encoding="ShiftJIS", errors="surrogateescape")
 
-    return PICH(comment_, mode, type, bpp, width, height, sx, sy, aw, ah, pal_bits)
+    return PICHeader(comment_, mode, type, bpp, width, height, sx, sy, aw, ah, pal_bits)
 
 
 def new_header(
@@ -532,7 +532,7 @@ def new_header(
     *,
     type: MachineType = MachineType.X68,
     mode: int = 0,
-    comment: Optional[Union[str, bytes]] = None,
+    comment: str | bytes | None = None,
     sx=None,
     sy=None,
     aw=None,
@@ -719,7 +719,13 @@ def _encode_chain(write_bit: Callable, pixel: np.ndarray, flag: np.ndarray, i: i
 
 
 def _to_pic_code(
-    im, order, pal, bpp, format, dither, pal_format
+    im: np.ndarray,
+    order: str,
+    pal: Sequence[int] | None,
+    bpp: int,
+    format: str,
+    dither: Dither | None,
+    pal_format: str,
 ) -> tuple[np.ndarray, list[int] | None]:
     """画像やパレットをPIC用コードへ変換します"""
     if format == "index":
@@ -731,23 +737,24 @@ def _to_pic_code(
                     im[:, :, order.index("b")],
                 ]
             )
-            im = Image.fromarray(im).convert(
+            pim = Image.fromarray(im).convert(
                 "P", palette=Image.Palette.ADAPTIVE, colors=1 << bpp
             )
-            pixel = np.asarray(im)
-            pal = im.getpalette()
+            pixel = np.asarray(pim)
+            pal = pim.getpalette()
         else:
             if im.max() >= 1 << bpp:
                 # PからPへconvertすると意図した通りに減色されなかったので一度RGBにする
                 pal_im = np.array(pal, dtype=np.uint8).reshape((-1, 3))
-                im = Image.fromarray(pal_im[im]).convert(
+                pim = Image.fromarray(pal_im[im]).convert(
                     "P", palette=Image.Palette.ADAPTIVE, colors=1 << bpp
                 )
-                pixel = np.asarray(im)
-                pal = im.getpalette()
+                pixel = np.asarray(pim)
+                pal = pim.getpalette()
             else:
                 pixel = im
 
+        assert pal is not None
         pal_code = _encode_palette(1 << bpp, pal_format, pal)
         return pixel, pal_code
 

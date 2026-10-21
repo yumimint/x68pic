@@ -1,6 +1,6 @@
-import argparse
 import sys
 import time
+from argparse import ArgumentParser, ArgumentTypeError
 from pathlib import Path
 
 import cv2
@@ -42,9 +42,9 @@ def waitKey(msec=1):
     return key
 
 
-def pause(duration: float | None):
-    # duration==-1  --pause未指定 (ポーズしない)
-    # duration==None 引数無し--pause (時間無制限)
+def pause(duration: float | str):
+    # duration=="unset" --pause未指定 (ポーズしない)
+    # duration==None --pause 引数無し (時間無制限)
     key = -1
     if duration is None:
         while True:
@@ -52,7 +52,7 @@ def pause(duration: float | None):
             if key > 0:
                 break
             time.sleep(0.1)
-    else:
+    elif isinstance(duration, float):
         expiry = time.time() + duration
         while time.time() < expiry:
             key = waitKey()
@@ -60,6 +60,7 @@ def pause(duration: float | None):
                 break
             time.sleep(0.1)
     return key
+
 
 class decode_with_show:
     def __init__(self, step: float):
@@ -70,15 +71,15 @@ class decode_with_show:
             self.aux = kwargs.get("aux_out")
         else:
             self.aux = {}
-            kwargs.update(dict(aux_out=self.aux))
+            kwargs.update({"aux_out": self.aux})
         backup = x68pic.impl._decode_pixel
-        setattr(x68pic.impl, "_decode_pixel", self.decode_pixel)
+        x68pic.impl._decode_pixel = self.decode_pixel  # ty: ignore[invalid-assignment]
         try:
             self.skip = False
             self.pause = False
             return x68pic.decode(*args, **kwargs)
         finally:
-            setattr(x68pic.impl, "_decode_pixel", backup)
+            x68pic.impl._decode_pixel = backup
             del self.aux
 
     def decode_pixel(self, pixel, read_bit, read_color):
@@ -136,19 +137,19 @@ class decode_with_show:
                         pixel[y, x] = c
                         flag[y, x] = True
                     except IndexError:
-                        pass
+                        print(f"over chain ({x},{y})")
 
         self.show(pixel, clut, finish=True)
 
     def make_clut(self) -> np.ndarray | None:
-        hd = self.aux["header"]
+        hd = self.aux["header"]  # ty: ignore[not-subscriptable]
         if hd.bpp > 16:
             assert hd.bpp == 24
             return None
         format = x68pic.impl._FORMATS[hd.type][hd.bpp]
         if format == "index":
-            pal = self.aux["pal"]
-            format = self.aux["pal_format"]
+            pal = self.aux["pal"]  # ty: ignore[not-subscriptable]
+            format = self.aux["pal_format"]  # ty: ignore[not-subscriptable]
         else:
             pal = np.array(range(1 << hd.bpp), dtype=np.uint16)
         return decode_color(pal, format, order="bgr")[0]
@@ -165,7 +166,7 @@ class decode_with_show:
 
         if clut is None:
             assert pix.dtype == np.uint32
-            b, r, g, a = np.moveaxis(
+            b, r, g, _a = np.moveaxis(
                 pix.view(dtype=np.uint8).reshape(pix.shape + (4,)), -1, 0
             )
             im = np.dstack([b, g, r])
@@ -180,39 +181,49 @@ class decode_with_show:
                 self.skip = True
 
 
+def str_to_step(s: str) -> float:
+    try:
+        value = float(s)
+    except ValueError as e:
+        raise ArgumentTypeError(e)
+    if value < 0.1:
+        raise ArgumentTypeError(f"step must be >= 0.1, {s} given")
+    return value
+
+
+def str_to_pause(s: str | None) -> float | str:
+    if s == "unset":
+        return s
+    if s is None:
+        return -1.0
+    try:
+        value = float(s)
+    except ValueError as e:
+        raise ArgumentTypeError(e)
+    if value <= 0:
+        raise ArgumentTypeError(f"SEC must be > 0, {s} given")
+    return value
+
+
 def main():
-    parser = argparse.ArgumentParser()
+    parser = ArgumentParser()
     parser.add_argument("path", type=Path, nargs="*")
     parser.add_argument(
-        "--step", type=float, default=1,
+        "--step",
+        type=str_to_step,
+        default=1,
         help="specify lines per frame (>= 0.1)",
     )
     parser.add_argument(
         "--pause",
         metavar="SEC",
-        type=float,
-        default=-1,
+        type=str_to_pause,
+        default="unset",
         nargs="?",
         help="After the image is displayed, wait for key input for SEC seconds.",
     )
     args = parser.parse_args()
-
-    if args.step and args.step < 0.1:
-        raise ValueError(f"step must be >= 0.1, {args.step} given")
-
-    """
-    Windows環境でも以下のようにやりたいので明示的にLFに統一する (CRが邪魔になる)
-    ```sh
-    x68pic-lightning.exe d:/emu/x68 --pause | xargs cp -pv --target-directory=.
-    ```
-    """
-    stdout = open(sys.__stdout__.fileno(), 
-                mode=sys.__stdout__.mode, 
-                buffering=1, 
-                encoding=sys.__stdout__.encoding, 
-                errors=sys.__stdout__.errors, 
-                newline='\n', 
-                closefd=False)
+    # print(args)
 
     def view(path: Path):
         setWindowTitle(path.name)
@@ -222,11 +233,26 @@ def main():
                 decode(f)
             # マークキー(M)が押されたらpathを標準出力する
             if pause(args.pause) in [ord(c) for c in "Mm"]:
-                print(str(path).replace("\\", "/"), file=stdout)
-        except Escape as e:
-            raise e
-        except Exception as e:
-            print(f"{type(e).__name__}: {e}: {str(path)}", file=sys.stderr)
+                """
+                Windows環境でも以下のようにやりたいので明示的にLFに統一する (CRが邪魔になる)
+                ```sh
+                x68pic-lightning.exe d:/emu/x68 --pause | xargs cp -pv --target-directory=.
+                ```
+                """
+                with open(
+                    sys.stdout.fileno(),
+                    mode=sys.stdout.mode,
+                    buffering=1,
+                    encoding=sys.stdout.encoding,
+                    errors=sys.stdout.errors,
+                    newline="\n",
+                    closefd=False,
+                ) as stdout:
+                    print(str(path).replace("\\", "/"), file=stdout)
+        except Escape:
+            raise
+        except Exception as e:  # noqa: BLE001
+            print(f"{type(e).__name__}: {e}: {path!s}", file=sys.stderr)
 
     try:
         for path in args.path:
@@ -239,6 +265,7 @@ def main():
         return
     finally:
         cv2.destroyAllWindows()
+
 
 if __name__ == "__main__":
     main()

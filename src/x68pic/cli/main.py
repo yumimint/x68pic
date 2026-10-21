@@ -1,43 +1,58 @@
 #!/usr/bin/env python3
-import argparse
+import functools
 import io
 import re
 import sys
 import time
+from argparse import ArgumentParser, ArgumentTypeError
 from pathlib import Path
-from typing import Optional
 
-import numpy as np
 from PIL import Image, ImageGrab
 
-from x68pic import Dither, MachineType, PicError, decode, encode, __version__
+from x68pic import Dither, MachineType, PicError, __version__, decode, encode
 
 
-parser = argparse.ArgumentParser()
+def str_to_type(s: str) -> MachineType:
+    try:
+        return MachineType(int(s))
+    except ValueError as e:
+        raise ArgumentTypeError(e)
+
+
+def str_to_dither(s: str) -> Dither:
+    try:
+        return Dither(int(s))
+    except ValueError as e:
+        raise ArgumentTypeError(e)
+
+
+parser = ArgumentParser()
+parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
 parser.add_argument(
-    "--version", action="version", version=f"%(prog)s {__version__}"
+    "input", type=Path, help="if - specified, grab image from clipboard."
 )
-parser.add_argument("input", type=Path,
-                    help="if - specified, grab image from clipboard.")
 parser.add_argument("output", type=Path, nargs="?")
 
 parser.add_argument("-b", "--bpp", type=int, help="bits par pixel")
 parser.add_argument(
     "-t",
     "--type",
-    type=lambda s: MachineType(int(s)),
+    type=str_to_type,
+    default=MachineType.X68,
     help="machine type ([0]:x68 1:88va 2:towns 3:mac 15:gp)",
 )
 parser.add_argument("-m", "--mode", type=int, help="specify mode")
 parser.add_argument("-c", "--comment", type=str, help="comment")
-parser.add_argument("--reform", type=str, metavar="ORDER",
-                    help="specify image reform directive")
-parser.add_argument("--dither",
-                    metavar=("N"),
-                    default=Dither.Bayer,
-                    type=lambda s: Dither(int(s)),
-                    help="Specify dither method (0:NONE, [1]:Bayer, 2:FloydSteinberg)",
-                    )
+parser.add_argument(
+    "--reform", type=str, metavar="ORDER", help="specify image reform directive"
+)
+parser.add_argument(
+    "--dither",
+    metavar=("N"),
+    default=Dither.NONE,
+    type=str_to_dither,
+    help="Specify dither method (1:Bayer, 2:FloydSteinberg)",
+)
 parser.add_argument("--show", action="store_true")
 parser.add_argument(
     "--force",
@@ -54,7 +69,7 @@ def raise_for_exists(path: Path):
         raise FileExistsError(str(path))
 
 
-def opath(suffix: str):
+def make_output_path(suffix: str) -> Path:
     output = args.output or Path(args.input.name).with_suffix(suffix)
     raise_for_exists(output)
     return output
@@ -71,14 +86,14 @@ def main_encode():
     else:
         im = Image.open(args.input)
 
-    out = opath(".pic")
+    out = make_output_path(".pic")
 
     if args.reform:
         im = reform(im, args.reform)
 
     buf = io.BytesIO()
     kw = {}
-    for key in "bpp type mode comment dither".split():
+    for key in ["bpp", "type", "mode", "comment", "dither"]:
         value = getattr(args, key)
         if value:
             kw[key] = value
@@ -89,19 +104,23 @@ def main_encode():
         f.write(buf.getvalue() + b"\x00\x00")
 
     if args.show:
-        im = decode(buf.getvalue()).show()
+        im = decode(buf.getvalue())
+        assert isinstance(im, Image.Image)
+        im.show()
 
 
 def main_decode():
     if args.show:
         with args.input.open("rb") as f:
             im = decode(f)
+        assert isinstance(im, Image.Image)
         im.show()
         return
 
-    out = opath(".png")
+    out = make_output_path(".png")
     with args.input.open("rb") as f:
         im = decode(f)
+    assert isinstance(im, Image.Image)
     im.save(str(out))
 
 
@@ -121,10 +140,11 @@ def reform_limit(img: Image.Image, match: re.Match) -> Image.Image:
 
 
 def reform(img, order: str):
+    rex = functools.partial(re.compile, flags=re.IGNORECASE)
     functions = [
-        (re.compile(r"^L(\d+)$", re.IGNORECASE), reform_limit),
-        (re.compile(r"^(\d+)x(\d+)$", re.IGNORECASE), reform_resize),
-        (re.compile(r"^(\d+):(\d+)(#[\da-f]+)?$"), reform_padding),
+        (rex(r"^L(\d+)$"), reform_limit),
+        (rex(r"^(\d+)x(\d+)$"), reform_resize),
+        (rex(r"^(\d+):(\d+)(#[\da-f]+)?$"), reform_padding),
     ]
     for directive in order.split(","):
         for rex, func in functions:
@@ -137,17 +157,19 @@ def reform(img, order: str):
     return img
 
 
-def limit_image_size(img: Image.Image, maxlen=512, minlen: Optional[int] = None) -> Image.Image:
+def limit_image_size(
+    img: Image.Image, maxlen=512, minlen: int | None = None
+) -> Image.Image:
     if maxlen is not None:
         s = maxlen / max(img.size)
         if s < 1:
-            size = list(map(lambda x: int(x * s), img.size))
+            size = [int(x * s) for x in img.size]
             img = img.resize(size, Image.Resampling.LANCZOS)
 
     if minlen is not None:
         s = minlen / min(img.size)
         if s > 1:
-            size = list(map(lambda x: int(x * s), img.size))
+            size = [int(x * s) for x in img.size]
             img = img.resize(size)
     return img
 

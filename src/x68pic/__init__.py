@@ -13,15 +13,13 @@ from x68pic.tools import Dither
 __version__ = "2026.4.16"
 
 __all__ = [
-    "decode",
     "Dither",
+    "MachineType",
+    "PicError",
+    "PicFormatError",
+    "decode",
     "encode",
     "header",
-    "MachineType",
     "new_header",
-    "PicError",
-    "PicError",
-    "PicFormatError",
-    "PicFormatError",
     "split_pic",
 ]
