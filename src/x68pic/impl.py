@@ -234,9 +234,9 @@ def encode(
         assert pixel.dtype == np.uint8
         if height & 1:  # 縦ライン数を偶数に保障
             pixel = np.vstack([pixel, np.zeros((1, width), dtype=np.uint8)])
-        # あるいは奇数は不可とする
-        # if height & 1:
-        #     raise ValueError("height must be even")
+            height += 1
+            # あるいは奇数は不可とする
+            # raise ValueError("height must be even")
         height //= 2
         pixel = pixel.view(dtype="<u2").reshape((height, width))
         bpp = 16
