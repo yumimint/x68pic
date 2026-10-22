@@ -13,6 +13,7 @@ classifiers = [
 
 dependencies = [
     "numpy>=2.2.6",
+    "opencv-python>=5.0.0.93",
     "pillow>=12.3.0",
 ]
 
@@ -22,7 +23,6 @@ x68pic-lightning = "x68pic.cli.lightning:main"
 
 [dependency-groups]
 dev = [
-    "opencv-python>=5.0.0.93",
 ]
 
 [build-system]
