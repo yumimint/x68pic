@@ -124,3 +124,62 @@ def test_lightning_collect_pic_paths(tmp_path):
         "b.pic",
         "d.Pic",
     ]
+
+
+def _make_pic_bytes(color=(200, 100, 50)):
+    import io
+
+    buf = io.BytesIO()
+    x68pic.encode(buf, Image.new("RGB", (16, 16), color), bpp=15)
+    return buf.getvalue()
+
+
+def test_cli_batch_zip(tmp_path):
+    import zipfile
+
+    archive = tmp_path / "pic.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("disc1/ART.PIC", _make_pic_bytes((255, 0, 0)))
+        z.writestr("disc1/art.pic", _make_pic_bytes((0, 255, 0)))  # 同名衝突
+        z.writestr("disc2/broken.pic", b"not a pic")
+        z.writestr("../evil.pic", _make_pic_bytes((0, 0, 255)))  # パストラバーサル
+        z.writestr("readme.txt", "ignore me")
+
+    out = tmp_path / "png"
+    result = run_cli(archive, "-o", out, cwd=tmp_path)
+    assert result.returncode == 1  # broken.pic がある
+    assert "NG: disc2/broken.pic" in result.stderr
+    assert (out / "disc1" / "ART.png").exists()
+    assert (out / "disc1" / "art_2.png").exists()
+    assert (out / "evil.png").exists()
+    assert not (tmp_path / "evil.png").exists()
+    assert "3件変換, 1件失敗" in result.stdout
+
+    # 再実行は既存をスキップする（衝突分も含めて増えない）
+    result = run_cli(archive, "-o", out, cwd=tmp_path)
+    assert "0件変換, 1件失敗, 3件スキップ" in result.stdout
+    assert not (out / "disc1" / "art_3.png").exists()
+
+    # --force で上書き
+    result = run_cli("--force", archive, out, cwd=tmp_path)
+    assert "3件変換, 1件失敗, 0件スキップ" in result.stdout
+
+
+def test_cli_batch_directory(tmp_path):
+    src = tmp_path / "pics"
+    (src / "sub").mkdir(parents=True)
+    (src / "a.pic").write_bytes(_make_pic_bytes())
+    (src / "sub" / "B.PIC").write_bytes(_make_pic_bytes())
+
+    result = run_cli(src, cwd=tmp_path)  # 出力先の既定は ./png
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "png" / "a.png").exists()
+    assert (tmp_path / "png" / "sub" / "B.png").exists()
+
+
+def test_cli_batch_rejects_encode_options(tmp_path):
+    archive = tmp_path / "pic.zip"
+    archive.touch()
+    result = run_cli("-b", "15", archive, cwd=tmp_path)
+    assert result.returncode == 1
+    assert "batch" in result.stderr

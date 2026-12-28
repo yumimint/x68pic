@@ -93,7 +93,7 @@ uv run --extra lightning x68pic-lightning /path/to/collection
 
 ### x68pic コマンド
 
-`usage: x68pic [-h] [--version] [-b BPP] [-t TYPE] [-m MODE] [-c COMMENT] [--reform ORDER] [--dither N] [--show] [--force] input [output]`
+`usage: x68pic [-h] [--version] [-o OUT] [-b BPP] [-t TYPE] [-m MODE] [-c COMMENT] [--reform ORDER] [--dither N] [--show] [--force] input [output]`
 
 Pillowがサポートしている各種画像形式とPICを相互に変換できます。
 
@@ -107,6 +107,21 @@ Pillowがサポートしている各種画像形式とPICを相互に変換で�
 
 - `input`に`-`を指定するとクリップボードを読み込みます。
     ファイル名は`clipboard_#`となります。(#はタイムスタンプ)
+
+#### 一括変換
+
+`input`にZIPファイルかディレクトリを指定すると、中の`.pic`（大文字含む）を
+まとめてPNGへ変換します。フォルダ構造は保たれます。
+
+```sh
+x68pic pic.zip -o png      # pic.zip 内のPICを png/ 以下へ
+x68pic pics/ png           # ディレクトリでも可。出力先の既定は ./png
+```
+
+- 壊れたPICは名前を出して飛ばし、最後に成功/失敗/スキップの件数を表示します。
+  1件でも失敗したら終了コードは1です。
+- 既存のPNGはスキップします。上書きするには `--force` を付けます。
+- `ART.PIC` と `art.pic` のような同名衝突は `art_2.png` のように分けて保存します。
 
 #### オプション
 

@@ -12,6 +12,7 @@ from pathlib import Path
 from PIL import Image, ImageGrab
 
 from x68pic import Dither, MachineType, PicError, __version__, decode, encode
+from x68pic.cli.batch import convert_batch
 
 
 def str_to_type(s: str) -> MachineType:
@@ -35,6 +36,12 @@ def build_parser() -> ArgumentParser:
         "input", type=Path, help="if - specified, grab image from clipboard."
     )
     parser.add_argument("output", type=Path, nargs="?")
+    parser.add_argument(
+        "-o",
+        "--out",
+        type=Path,
+        help="output directory for batch conversion (ZIP / directory input)",
+    )
 
     parser.add_argument("-b", "--bpp", type=int, help="bits per pixel")
     parser.add_argument(
@@ -209,17 +216,40 @@ def padding_image(img: Image.Image, aspect, fill_color=None) -> Image.Image:
     return new_img
 
 
-def main(argv: list[str] | None = None):
+def main_batch(args: Namespace) -> int:
+    if args.output is not None and args.out is not None:
+        raise ValueError("specify output either positionally or with -o, not both")
+    if (
+        args.bpp is not None
+        or args.type is not None
+        or args.mode is not None
+        or args.comment is not None
+        or args.reform is not None
+        or args.dither is not Dither.NONE
+        or args.show
+    ):
+        raise ValueError("encode options cannot be used with batch conversion")
+    out_dir = args.out or args.output or Path("png")
+    _ok, ng, _skipped = convert_batch(args.input, out_dir, force=args.force)
+    return 1 if ng else 0
+
+
+def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.input.is_dir() or args.input.suffix.lower() == ".zip":
+            return main_batch(args)
+        if args.out is not None:
+            raise ValueError("-o is only for batch conversion (ZIP / directory input)")
         if args.input.suffix.lower() != ".pic":
             main_encode(args)
         else:
             main_decode(args)
     except (PicError, ValueError, RuntimeError, OSError) as e:
         print(f"{type(e).__name__}: {e}", file=sys.stderr)
-        sys.exit(1)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
