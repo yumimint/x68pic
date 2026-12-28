@@ -9,6 +9,9 @@ wheels/
 # Virtual environments
 .venv
 
+# Test
+.pytest_cache/
+
 # etc
 .vscode/
 *.pic

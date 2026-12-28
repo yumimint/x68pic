@@ -182,6 +182,17 @@ x68pic -c /MM/XSS: foobar.bmp
 x68pic --reform 4:3,512x512 -
 ```
 
+## 開発
+
+テストは pytest で実行できます。
+
+```sh
+uv run pytest
+```
+
+`tests/test_known_issues.py` には、既知の不具合を `xfail` として記録してあります。
+修正したら該当テストが XPASS で落ちるので、その時点で `xfail` を外してください。
+
 ## 謝辞
 
 開発には以下の資料を参考にさせて頂きました。この場を借りて深く感謝申し上げます。
