@@ -192,3 +192,36 @@ def test_lightning_pause_argument():
     assert parser.parse_args(["somewhere"]).pause == "unset"
     assert parser.parse_args(["somewhere", "--pause"]).pause is None
     assert parser.parse_args(["somewhere", "--pause", "2.5"]).pause == 2.5
+
+
+def test_cli_batch_contact_sheet(tmp_path):
+    import zipfile
+
+    archive = tmp_path / "pic.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        for i in range(5):
+            z.writestr(f"img{i}.pic", _make_pic_bytes((i * 40, 100, 50)))
+        z.writestr("broken.pic", b"not a pic")
+
+    out = tmp_path / "png"
+    result = run_cli(
+        archive, "-o", out, "--sheet", "--sheet-cols", "2", "--sheet-rows", "2",
+        cwd=tmp_path,
+    )
+    assert result.returncode == 1  # broken.pic がある
+    sheets = sorted((out / "_contact").glob("*.png"))
+    assert [p.name for p in sheets] == [
+        "contact-001.png",
+        "contact-002.png",
+    ]
+    # 2列x2行: 幅=2*(192+4)+4, 高さ=2*(144+18+4)+4
+    with Image.open(sheets[0]) as sheet:
+        assert sheet.size == (396, 336)
+    assert "コンタクトシート: 2枚作成" in result.stdout
+
+    # 再実行はシートもスキップ
+    result = run_cli(
+        archive, "-o", out, "--sheet", "--sheet-cols", "2", "--sheet-rows", "2",
+        cwd=tmp_path,
+    )
+    assert "コンタクトシート: 0枚作成, 2枚スキップ" in result.stdout

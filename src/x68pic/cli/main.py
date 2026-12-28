@@ -66,6 +66,15 @@ def build_parser() -> ArgumentParser:
     )
     parser.add_argument("--show", action="store_true")
     parser.add_argument(
+        "--sheet",
+        action="store_true",
+        help="also make contact sheets in <out>/_contact (batch conversion)",
+    )
+    parser.add_argument("--sheet-cols", type=int, default=8, metavar="N",
+                        help="contact sheet columns (default: 8)")
+    parser.add_argument("--sheet-rows", type=int, default=8, metavar="N",
+                        help="contact sheet rows per sheet (default: 8)")
+    parser.add_argument(
         "--force",
         action="store_true",
         help="Specifying this will force the existing file to be overwritten.",
@@ -230,7 +239,14 @@ def main_batch(args: Namespace) -> int:
     ):
         raise ValueError("encode options cannot be used with batch conversion")
     out_dir = args.out or args.output or Path("png")
-    _ok, ng, _skipped = convert_batch(args.input, out_dir, force=args.force)
+    _ok, ng, _skipped = convert_batch(
+        args.input,
+        out_dir,
+        force=args.force,
+        sheet=args.sheet,
+        sheet_cols=args.sheet_cols,
+        sheet_rows=args.sheet_rows,
+    )
     return 1 if ng else 0
 
 
@@ -239,8 +255,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.input.is_dir() or args.input.suffix.lower() == ".zip":
             return main_batch(args)
-        if args.out is not None:
-            raise ValueError("-o is only for batch conversion (ZIP / directory input)")
+        if args.out is not None or args.sheet:
+            raise ValueError(
+                "-o/--sheet are only for batch conversion (ZIP / directory input)"
+            )
         if args.input.suffix.lower() != ".pic":
             main_encode(args)
         else:
