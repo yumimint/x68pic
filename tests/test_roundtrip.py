@@ -2,12 +2,11 @@
 
 import numpy as np
 import pytest
+from conftest import encode_to_bytes
 from PIL import Image
 
 import x68pic
 from x68pic import MachineType as MT
-
-from conftest import encode_to_bytes
 
 ALL_FORMATS = [
     (MT.X68, 4),
@@ -248,3 +247,47 @@ def test_encode_invalid_image():
         encode_to_bytes(
             np.zeros((4, 4, 3), dtype=np.uint8), order="rgb", pal=[0, 0, 0]
         )
+
+
+@pytest.mark.parametrize("mode", ["RGBA", "CMYK", "L", "LA"])
+def test_encode_pillow_modes(mode):
+    im = Image.new(mode, (16, 16))
+    out = x68pic.decode(encode_to_bytes(im, bpp=15))
+    assert out.size == (16, 16)
+    assert out.mode == "RGB"
+
+
+def test_encode_validation(sample_image):
+    with pytest.raises(ValueError):
+        encode_to_bytes(sample_image, mode=16)
+    with pytest.raises(ValueError):
+        encode_to_bytes(sample_image, comment="a\x1ab")
+    with pytest.raises(ValueError):
+        encode_to_bytes(np.zeros((1, 65536, 3), dtype=np.uint8), order="rgb")
+    with pytest.raises(ValueError):
+        encode_to_bytes(np.zeros((4, 4, 3), dtype=np.uint8), order="xyz")
+    with pytest.raises(ValueError):
+        encode_to_bytes(np.zeros((0, 4, 3), dtype=np.uint8), order="rgb")
+
+
+def test_decode_progress_callback(sample_image):
+    data = encode_to_bytes(sample_image, bpp=15)
+    calls = []
+    x68pic.decode(
+        data,
+        progress=lambda pixel, done: calls.append((pixel.shape, done)),
+        progress_step=100,
+    )
+    assert len(calls) > 1
+    assert calls[-1] == ((sample_image.height, sample_image.width),
+                         sample_image.width * sample_image.height)
+    assert [done for _, done in calls] == sorted(done for _, done in calls)
+
+
+def test_intensity_bit_exact_values():
+    from x68pic.tools import decode_color
+
+    codes = np.array([[16 << 6, (16 << 6) | 1]], dtype=np.uint16)
+    rgb = decode_color(codes, "g5r5b5i1", order="rgb")[0]
+    # (16*2+0)/63*255=129.5->130, (16*2+1)/63*255=133.6->134
+    assert rgb[:, 0].tolist() == [130, 134]

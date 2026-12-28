@@ -22,67 +22,93 @@ class BitStream:
     """
 
     def __init__(self, buf: BinaryIO | bytes):
-        if isinstance(buf, bytes):
-            buf = io.BytesIO(buf)
+        if isinstance(buf, (bytes, bytearray, memoryview)):
+            buf = io.BytesIO(bytes(buf))
         self.buf = buf
         self.size = 0
-        self.temp = ""
+        self._acc = 0  # 未処理ビットを右詰めで保持する
+        self._nbits = 0  # _acc に入っているビット数
 
     def write(self, bits: int, value: int):
-        assert value.bit_length() <= bits
-        self.temp += f"{value:0{bits}b}"
+        if bits < 0 or not 0 <= value < (1 << bits):
+            raise ValueError(f"value {value} does not fit in {bits} bits")
+        if bits == 0:
+            return
         self.size += bits
-        if len(self.temp) >= 8:
-            n = len(self.temp) & -8
-            bytes = int(self.temp[:n], base=2).to_bytes(n >> 3, "big")
-            self.buf.write(bytes)
-            self.temp = self.temp[n:]
+        self._acc = (self._acc << bits) | value
+        self._nbits += bits
+        if self._nbits >= 8:
+            nbytes = self._nbits >> 3
+            shift = self._nbits - nbytes * 8
+            chunk = self._acc >> shift
+            self.buf.write(chunk.to_bytes(nbytes, "big"))
+            self._acc &= (1 << shift) - 1
+            self._nbits = shift
 
     def read(self, bits: int) -> int:
-        req_bytes = ((bits - len(self.temp)) + 7) >> 3
-        if req_bytes:
+        if bits < 0:
+            raise ValueError("bits must be >= 0")
+        if bits == 0:
+            return 0
+        while self._nbits < bits:
+            req_bytes = (bits - self._nbits + 7) >> 3
             blob = self.buf.read(req_bytes)
             if len(blob) != req_bytes:
                 raise EOFError(f"Failed to read required {req_bytes} bytes.")
-            value = int.from_bytes(blob, "big")
-            self.temp += f"{value:0{req_bytes * 8}b}"
+            self._acc = (self._acc << (req_bytes * 8)) | int.from_bytes(blob, "big")
+            self._nbits += req_bytes * 8
         self.size += bits
-        part, self.temp = self.temp[:bits], self.temp[bits:]
-        return int(part, base=2)
+        shift = self._nbits - bits
+        value = self._acc >> shift
+        self._acc &= (1 << shift) - 1
+        self._nbits = shift
+        return value
 
     def flush(self):
         """
         保留中のビット列をバッファへ書き出します
         """
-        n = self.size & 7
-        if n:
-            self.write(8 - n, 0)
+        if self._nbits:
+            self.write(8 - self._nbits, 0)
         self.buf.flush()
 
     def write_bytes(self, value: bytes):
-        assert self.size & 7 == 0  # バイトアラインを跨ぐのは許さいない
-        self.size += self.buf.write(value) * 8
+        if self._nbits:
+            raise ValueError("write_bytes requires byte alignment")
+        written = self.buf.write(value)
+        self.size += (len(value) if written is None else written) * 8
 
     def read_bytes(self, n: int) -> bytes:
-        assert self.size & 7 == 0
+        if self._nbits:
+            raise ValueError("read_bytes requires byte alignment")
+        if n < 0:
+            raise ValueError("n must be >= 0")
         blob = self.buf.read(n)
         self.size += len(blob) * 8
         return blob
 
-    def read_until(self, term: bytes) -> bytes:
+    def read_until(self, term: bytes, limit: int | None = None) -> bytes:
         """終端バイトが現れるまでバイト列を読み込む
 
         :param term: 終端バイト
+        :param limit: 読み込む最大バイト数（超えたら ValueError）
         :return: 読み出したバイト列。終端(term)は含まない。
         :rtype: bytes
+        :raises EOFError: 終端バイトが現れる前にEOFに達した場合
         """
-        data = b""
+        if len(term) != 1:
+            raise ValueError("term must be a single byte")
+        data = bytearray()
         while True:
             byte = self.read_bytes(1)
+            if not byte:
+                raise EOFError(f"terminator {term!r} not found before EOF")
             if byte == term:
                 break
             data += byte
-        return data
+            if limit is not None and len(data) > limit:
+                raise ValueError(f"data before {term!r} exceeds {limit} bytes")
+        return bytes(data)
 
 
 class ColorFormat(dict):
@@ -106,10 +132,17 @@ class ColorFormat(dict):
 
             (例) GRB順の12ビットカラー -> "g4r4b4"
         """
+        if len(format) % 2 or not format:
+            raise ValueError(f"invalid color format: {format!r}")
         self.order = format[::2]
-        self.bits = list(map(int, format[1::2]))
-
-        assert len(self.bits) == len(self.order)
+        try:
+            self.bits = list(map(int, format[1::2]))
+        except ValueError:
+            raise ValueError(f"invalid color format: {format!r}") from None
+        if len(set(self.order)) != len(self.order) or any(
+            bits <= 0 for bits in self.bits
+        ):
+            raise ValueError(f"invalid color format: {format!r}")
         shift = sum(self.bits)
         for ch, bits in zip(self.order, self.bits):
             mask = (1 << shift) - 1
@@ -130,7 +163,11 @@ class ColorFormat(dict):
             return (v & self.mask) >> self.shift
 
         def put(self, v, inbits=8):
-            return ((v >> (inbits - self.bits)) << self.shift) & self.mask
+            if inbits >= self.bits:
+                v = v >> (inbits - self.bits)
+            else:
+                v = v << (self.bits - inbits)
+            return (v << self.shift) & self.mask
 
 
 def decode_color(color: np.ndarray, format: str, *, order: str = "rgb") -> np.ndarray:
@@ -141,22 +178,25 @@ def decode_color(color: np.ndarray, format: str, *, order: str = "rgb") -> np.nd
     :param order: 出力のR,G,Bの順序 (デフォルト: "rgb")
     :return: デコードされたNumPy画像
     """
+    _validate_order(order)
     colorf = ColorFormat(format)
 
     rgb = {ch: field.get(color) / field.max for ch, field in colorf.items()}
 
-    # X68000の輝度ビット
-    if "i" in rgb:
-        i = rgb["i"]
-        u = 1 / (1 << (max(colorf.bits) + 1))
-        u = i * u
-        v = 1 - u
+    # X68000の輝度ビット: 各チャネルは5bit値の2倍+i（6bit相当）になる
+    if "i" in colorf:
+        i = colorf["i"].get(color)
         for ch in "rgb":
-            rgb[ch] = rgb[ch] * u + rgb[ch] * v
+            field = colorf[ch]
+            rgb[ch] = ((field.get(color) << 1) | i) / (field.max * 2 + 1)
 
     a = np.dstack([rgb[ch] for ch in order])
-    a = (a * 255).astype(np.uint8)
-    return a
+    return np.rint(a * 255).astype(np.uint8)
+
+
+def _validate_order(order: str):
+    if not isinstance(order, str) or sorted(order) != ["b", "g", "r"]:
+        raise ValueError(f"{order!r} is not a valid RGB order")
 
 
 def encode_color(
@@ -183,45 +223,69 @@ def encode_color(
     """
     if im.dtype != np.uint8:
         raise ValueError("image must be uint8")
+    if im.ndim < 1 or im.shape[-1] != 3:
+        raise ValueError("image must have 3 channels")
+    _validate_order(order)
+    if dither is not None and not isinstance(dither, Dither):
+        raise ValueError(f"{dither!r} is not a valid dither")
 
     colorf = ColorFormat(format)
+    if not set("rgb") <= set(colorf):
+        raise ValueError(f"format {format!r} has no RGB channels")
+    has_i = "i" in colorf
 
     bits = sum(colorf.bits)
     channels = np.moveaxis(im, -1, 0)
-
     rgb = {ch: channels[order.index(ch)] for ch in "rgb"}
 
-    if dither is not None and bits < 24:
+    if dither is not None and dither is not Dither.NONE and bits < 24:
         # チャネル毎にビット数が違うケースを想定してグレイスケール版をチャネル毎に適用。
-        # ディザは前処理に任せようと考えたが断念したのも同じ理由。
+        # 輝度ビットがある場合は実効6bitとしてディザする。
         dither_funcs = {
-            Dither.NONE: lambda arr, bits: arr,
             Dither.Bayer: bayer_dither_grayscale,
             Dither.FloydSteinberg: floyd_dither_grayscale,
         }
         f = dither_funcs[dither]
         for ch in "rgb":
-            rgb[ch] = f(rgb[ch], colorf[ch].bits)
+            rgb[ch] = f(rgb[ch], colorf[ch].bits + (1 if has_i else 0))
 
     dtype = np.uint32 if bits > 16 else (np.uint16 if bits > 8 else np.uint8)
 
-    for ch, a in rgb.items():
-        rgb[ch] = a.astype(dtype)
+    if has_i:
+        # X68000の輝度ビット: 各チャネル6bit値 (v<<1)|i に最も近くなるよう
+        # v と共通の i を jointly 選ぶ。汎用的な関数にするつもりだったけれど
+        # ココだけ例外です^^;
+        weights = {"r": 0.299, "g": 0.587, "b": 0.114}
+        target = {
+            ch: np.rint(rgb[ch].astype(np.float32) * 63 / 255) for ch in "rgb"
+        }
+        best = None
+        for i in (0, 1):
+            fields = {}
+            error = None
+            for ch in "rgb":
+                v = np.clip(np.rint((target[ch] - i) / 2), 0, colorf[ch].max)
+                fields[ch] = v
+                e = weights[ch] * (2 * v + i - target[ch]) ** 2
+                error = e if error is None else error + e
+            if best is None:
+                best = (error, i, fields)
+            else:
+                better = error < best[0]
+                fields = {
+                    ch: np.where(better, fields[ch], best[2][ch]) for ch in "rgb"
+                }
+                best = (np.where(better, error, best[0]),
+                        np.where(better, i, best[1]), fields)
+        _, i_bit, fields = best
+        c = i_bit.astype(dtype)
+        for ch in "rgb":
+            c = c | colorf[ch].put(fields[ch].astype(dtype), inbits=colorf[ch].bits)
+        return c
 
-    c = (
-        colorf["r"].put(rgb["r"])
-        | colorf["g"].put(rgb["g"])
-        | colorf["b"].put(rgb["b"])
-    )
-
-    # X68000の輝度ビット
-    # 汎用的な関数にするつもりだったけれどココだけ例外です^^;
-    if format.endswith("i1"):
-        i = (rgb["r"] & 7) * 0.299
-        i += (rgb["g"] & 7) * 0.587
-        i += (rgb["b"] & 7) * 0.114
-        c |= i > 3.5
-
+    c = np.zeros(im.shape[:-1], dtype=dtype)
+    for ch in "rgb":
+        c = c | colorf[ch].put(rgb[ch].astype(dtype))
     return c
 
 
@@ -241,38 +305,32 @@ def floyd_dither_grayscale(image: np.ndarray, bits: int) -> np.ndarray:
     if not (1 <= bits <= 7):
         raise ValueError("bits must be between 1 and 7")
 
-    # コピーしてfloatで処理
-    img = image.astype(np.float32)
-
-    # 量子化レベル数
+    # NumPyのスカラーアクセスは遅いのでリストで処理する
+    rows = image.astype(np.float32).tolist()
     levels = 2**bits
     step = 255 / (levels - 1)
-
-    h, w = img.shape
+    h, w = image.shape
 
     for y in range(h):
+        row = rows[y]
+        next_row = rows[y + 1] if y + 1 < h else None
         for x in range(w):
-            old_pixel = img[y, x]
-
-            # 量子化
+            old_pixel = row[x]
             new_pixel = round(old_pixel / step) * step
-            img[y, x] = new_pixel
-
-            # 誤差
+            row[x] = new_pixel
             error = old_pixel - new_pixel
-
-            # Floyd–Steinberg 拡散
+            if error == 0:
+                continue
             if x + 1 < w:
-                img[y, x + 1] += error * 7 / 16
-            if y + 1 < h:
+                row[x + 1] += error * 7 / 16
+            if next_row is not None:
                 if x > 0:
-                    img[y + 1, x - 1] += error * 3 / 16
-                img[y + 1, x] += error * 5 / 16
+                    next_row[x - 1] += error * 3 / 16
+                next_row[x] += error * 5 / 16
                 if x + 1 < w:
-                    img[y + 1, x + 1] += error * 1 / 16
+                    next_row[x + 1] += error * 1 / 16
 
-    # 範囲クリップしてuint8に戻す
-    return np.clip(img, 0, 255).astype(np.uint8)
+    return np.clip(np.array(rows, dtype=np.float32), 0, 255).astype(np.uint8)
 
 
 def bayer_dither_grayscale(image: np.ndarray, bits: int, size: int = 4) -> np.ndarray:
@@ -314,10 +372,10 @@ def bayer_dither_grayscale(image: np.ndarray, bits: int, size: int = 4) -> np.nd
     norm = image.astype(np.float32) / 255.0
 
     # しきい値比較
-    dithered = np.floor(norm * levels + threshold).clip(0, levels - 1)
+    dithered = np.floor(norm * (levels - 1) + threshold).clip(0, levels - 1)
 
     # 0〜255 に戻す
-    return (dithered * step).astype(np.uint8)
+    return np.rint(dithered * step).astype(np.uint8)
 
 
 def bayer_matrix(n):
@@ -362,7 +420,7 @@ def bayer_dither_color(image: np.ndarray, bits: int, size: int = 4) -> np.ndarra
     norm = image.astype(np.float32) / 255.0
 
     # RGB 各チャンネルに同じ threshold を適用（Broadcast）
-    dithered = np.floor(norm * levels + threshold[..., None]).clip(0, levels - 1)
+    dithered = np.floor(norm * (levels - 1) + threshold[..., None]).clip(0, levels - 1)
 
     # 0〜255 に戻す
-    return (dithered * step).astype(np.uint8)
+    return np.rint(dithered * step).astype(np.uint8)

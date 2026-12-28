@@ -32,7 +32,7 @@ pip install .
 pip install git+https://github.com/yumimint/x68pic.git
 ```
 
-※ 依存ライブラリ: numpy, pillow
+※ 依存ライブラリ: numpy, pillow（x68pic-lightning を使う場合のみ OpenCV も必要です）
 
 ## 使い方
 
@@ -56,8 +56,12 @@ img = Image.open("photo.jpg")
 
 with open("output.pic", "wb") as f:
     # 15bit(32768色)モードでエンコード
-    x68pic.encode(f, img, 15)
+    x68pic.encode(f, img, bpp=15)
 ```
+
+NumPy配列を渡す場合は、デフォルトでBGR順（OpenCV互換）として扱います。
+RGB順の配列なら `order="rgb"` を指定してください。
+グレースケールやRGBA等のPillow画像は、内部でRGBへ変換してからエンコードします。
 
 #### x68pic-lightning コマンド
 
@@ -79,15 +83,17 @@ x68pic-lightning /path/to/collection --pause | xargs cp -pv --target-directory=.
 
 遅すぎて焦れったいときは--stepを大きくするとよいです。
 
-依存モジュールに含めていないOpenCVを使っていますので、必要に応じてインストールしてください。
+OpenCVを使うので、lightning オプション付きでインストールしてください。
 
 ```shell
-pip install opencv-python
+pip install 'x68pic[lightning]'
+# ソースから使う場合
+uv run --extra lightning x68pic-lightning /path/to/collection
 ```
 
 ### x68pic コマンド
 
-`sage: x68pic.exe [-h] [--version] [-b BPP] [-t TYPE] [-m MODE] [-c COMMENT] [--reform ORDER] [--dither N] [--show] [--force] input [output]`
+`usage: x68pic [-h] [--version] [-b BPP] [-t TYPE] [-m MODE] [-c COMMENT] [--reform ORDER] [--dither N] [--show] [--force] input [output]`
 
 Pillowがサポートしている各種画像形式とPICを相互に変換できます。
 
@@ -104,7 +110,7 @@ Pillowがサポートしている各種画像形式とPICを相互に変換で�
 
 #### オプション
 
-##### --refrom ORDER
+##### --reform ORDER
 
 画像編集ツールを立ち上げるまでもない、ちょっとした簡単な加工ができます。
 クリップボード入力と組み合わせると便利かもしれません。

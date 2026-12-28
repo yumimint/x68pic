@@ -5,16 +5,21 @@ authors = [{ name="yumimint", email="i.yumimint@gmail.com" }]
 description = "PIC Image decoder, encoder."
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 ]
 
 dependencies = [
     "numpy>=2.2.6",
-    "opencv-python>=5.0.0.93",
     "pillow>=12.3.0",
+]
+
+[project.optional-dependencies]
+lightning = [
+    "opencv-python>=5.0.0.93",
 ]
 
 [project.scripts]

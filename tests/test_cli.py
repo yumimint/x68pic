@@ -22,6 +22,7 @@ def run_cli(*args, cwd):
     env["PYTHONPATH"] = str(SRC) + os.pathsep + env.get("PYTHONPATH", "")
     return subprocess.run(
         [sys.executable, "-m", "x68pic.cli.main", *map(str, args)],
+        check=False,
         cwd=cwd,
         env=env,
         capture_output=True,
@@ -87,3 +88,39 @@ def test_cli_bpp_type_options(tmp_path, png_path):
     hd = x68pic.header((tmp_path / "va.pic").read_bytes())
     assert hd.type is x68pic.MachineType.PC88VA
     assert hd.bpp == 12
+
+
+def test_cli_module_import_does_not_parse_args(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(SRC) + os.pathsep + env.get("PYTHONPATH", "")
+    result = subprocess.run(
+        [sys.executable, "-c", "import x68pic.cli.main; print('imported')", "--help"],
+        check=False,
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "imported" in result.stdout
+
+
+def test_lightning_collect_pic_paths(tmp_path):
+    from x68pic.cli.lightning import collect_pic_paths
+
+    (tmp_path / "a.PIC").touch()
+    (tmp_path / "b.pic").touch()
+    (tmp_path / "c.png").touch()
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "d.Pic").touch()
+    assert [p.name for p in collect_pic_paths([tmp_path])] == [
+        "a.PIC",
+        "b.pic",
+        "d.Pic",
+    ]

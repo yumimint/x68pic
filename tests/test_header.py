@@ -3,12 +3,11 @@
 import io
 
 import pytest
+from conftest import encode_to_bytes
 from PIL import Image
 
 import x68pic
 from x68pic import MachineType as MT
-
-from conftest import encode_to_bytes
 
 
 def test_header_fields():
@@ -81,3 +80,35 @@ def test_truncated_body_raises(sample_image):
     data = encode_to_bytes(sample_image, bpp=15)
     with pytest.raises((EOFError, x68pic.PicFormatError)):
         x68pic.decode(data[: len(data) // 2])
+
+
+def test_header_rejects_zero_and_huge_size():
+    head = bytearray(x68pic.new_header(bpp=15, width=8, height=8))
+    head[9:11] = (0).to_bytes(2, "big")  # width = 0
+    with pytest.raises(x68pic.PicFormatError):
+        x68pic.header(bytes(head))
+
+    head = bytearray(x68pic.new_header(bpp=15, width=8, height=8))
+    head[9:11] = (65535).to_bytes(2, "big")
+    head[11:13] = (65535).to_bytes(2, "big")
+    with pytest.raises(x68pic.PicFormatError):
+        x68pic.header(bytes(head))
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"bpp": 15, "width": 70000, "height": 8},
+        {"bpp": 15, "width": 8, "height": 0},
+        {"bpp": 15, "width": 8, "height": 8, "mode": 16},
+        {"bpp": 7, "width": 8, "height": 8},
+        {"bpp": 15, "width": 8, "height": 8, "comment": "a\x1ab"},
+        {"bpp": 15, "width": 8, "height": 8, "comment": "a\x00b"},
+        {"bpp": 4, "width": 8, "height": 8, "pal_bits": 5},  # GP以外
+        {"bpp": 15, "width": 8, "height": 8, "type": MT.GP, "aw": 0},
+        {"bpp": 15, "width": 8, "height": 8, "type": MT.GP, "sx": 70000},
+    ],
+)
+def test_new_header_validation(kwargs):
+    with pytest.raises(ValueError):
+        x68pic.new_header(**kwargs)

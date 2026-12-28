@@ -10,7 +10,13 @@ from x68pic.impl import (
 )
 from x68pic.tools import Dither
 
-__version__ = "2026.4.16"
+try:
+    from importlib.metadata import PackageNotFoundError
+    from importlib.metadata import version as _metadata_version
+
+    __version__ = _metadata_version("x68pic")
+except PackageNotFoundError:  # 未インストール状態（ソースツリーから直接実行など）
+    __version__ = "unknown"
 
 __all__ = [
     "Dither",
