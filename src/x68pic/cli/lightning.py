@@ -174,7 +174,11 @@ def str_to_step(s: str) -> float:
     return value
 
 
-def str_to_pause(s: str) -> float:
+def str_to_pause(s: str) -> float | str:
+    # argparse は文字列の default にも type を適用するので、
+    # --pause 未指定を表す "unset" はそのまま通す
+    if s == "unset":
+        return s
     try:
         value = float(s)
     except ValueError as e:

@@ -183,3 +183,12 @@ def test_cli_batch_rejects_encode_options(tmp_path):
     result = run_cli("-b", "15", archive, cwd=tmp_path)
     assert result.returncode == 1
     assert "batch" in result.stderr
+
+
+def test_lightning_pause_argument():
+    from x68pic.cli.lightning import build_parser
+
+    parser = build_parser()
+    assert parser.parse_args(["somewhere"]).pause == "unset"
+    assert parser.parse_args(["somewhere", "--pause"]).pause is None
+    assert parser.parse_args(["somewhere", "--pause", "2.5"]).pause == 2.5
