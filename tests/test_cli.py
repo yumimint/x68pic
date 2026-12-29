@@ -255,3 +255,44 @@ def test_lightning_parser_flags():
     assert args.square is False
     args = build_parser().parse_args(["--windowed", "--square", "--monitor", "1", "x"])
     assert args.windowed and args.square and args.monitor == 1
+
+
+def test_lightning_enter_during_decode_skips_only_decode(tmp_path):
+    """展開中のEnterは画像を飛ばさず、完成画像を表示してpauseに入る。"""
+    import io
+
+    import x68pic
+    from PIL import Image
+
+    from x68pic.cli.lightning import decode_with_show
+
+    import numpy as np
+
+    rng = np.random.default_rng(0)
+    noise = Image.fromarray(rng.integers(0, 256, (64, 64, 3), dtype=np.uint8))
+    buf = io.BytesIO()
+    x68pic.encode(buf, noise, bpp=15)
+    buf.seek(0)
+
+    class StubViewer:
+        def __init__(self):
+            self.decoding = False
+            self.skip_decode = False
+            self.shown = 0
+
+        def set_image_info(self, header):
+            pass
+
+        def show(self, rgb):
+            self.shown += 1
+            # 最初の途中経過表示でEnterを押したことにする
+            if self.decoding:
+                self.skip_decode = True
+
+    viewer = StubViewer()
+    image = decode_with_show(viewer, step=1)(buf)
+    assert image is not None
+    assert image.size == (64, 64)
+    # 途中経過1回 + 完成画像1回だけ（残りの途中経過は表示されない）
+    assert viewer.shown == 2
+    assert viewer.decoding is False

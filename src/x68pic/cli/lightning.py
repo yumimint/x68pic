@@ -6,7 +6,7 @@ GLFW + OpenGL でフルスクリーン表示する。依存は任意依存
 
 キー操作:
     Esc / Q     終了
-    Space / →   次の画像へ（デコード中はスキップ）
+    Space / →   展開中は展開だけスキップして完成画像を表示、表示後は次の画像へ
     P           一時停止 / 再開
     A           アスペクト補正の切り替え（実機表示比率 ⇔ 正方形ピクセル）
     F           フルスクリーン / ウィンドウ切り替え
@@ -37,10 +37,6 @@ from x68pic.tools import decode_color
 
 
 class Escape(Exception):
-    pass
-
-
-class SkipImage(Exception):
     pass
 
 
@@ -142,6 +138,8 @@ class Viewer:
         self.linear = linear
         self.paused = False
         self.marked = False
+        self.decoding = False
+        self.skip_decode = False
         self._skip = False
         self._aspect_dirty = False
         self._image_size = (0, 0)
@@ -261,7 +259,7 @@ class Viewer:
         if key in (glfw.KEY_ESCAPE, glfw.KEY_Q):
             glfw.set_window_should_close(self.window, True)
         elif key in (glfw.KEY_SPACE, glfw.KEY_ENTER, glfw.KEY_RIGHT):
-            self._skip = True
+            self._press_next()
         elif key == glfw.KEY_P:
             self.paused = not self.paused
         elif key == glfw.KEY_A:
@@ -282,6 +280,15 @@ class Viewer:
 
     def _on_mouse(self, _window, button, action, _mods):
         if button == glfw.MOUSE_BUTTON_LEFT and action == glfw.PRESS:
+            self._press_next()
+
+    def _press_next(self):
+        # 展開中は展開表示だけをスキップして完成画像へ進む。
+        # 表示後（--pause中など）は次の画像へ進む。
+        if self.decoding:
+            self.skip_decode = True
+            self.paused = False
+        else:
             self._skip = True
 
     def _toggle_fullscreen(self):
@@ -301,9 +308,6 @@ class Viewer:
         glfw.poll_events()
         if glfw.window_should_close(self.window):
             raise Escape
-        if self._skip:
-            self._skip = False
-            raise SkipImage
 
     # -- 表示 ------------------------------------------------------------
     def set_image_info(self, header):
@@ -336,9 +340,6 @@ class Viewer:
             glfw.wait_events_timeout(0.1)
             if glfw.window_should_close(self.window):
                 raise Escape
-            if self._skip:
-                self._skip = False
-                raise SkipImage
             if self._aspect_dirty:
                 self._draw()
 
@@ -364,7 +365,6 @@ class Viewer:
         if duration == "unset":
             return self.marked
         expiry = None if duration is None else time.time() + duration
-        self._skip = False
         while expiry is None or time.time() < expiry:
             glfw.wait_events_timeout(0.05)
             if glfw.window_should_close(self.window):
@@ -395,6 +395,8 @@ class decode_with_show:
         self._clut_ready = False
         self._next_show = 0
         self._header_seen = False
+        self.viewer.decoding = True
+        self.viewer.skip_decode = False
         try:
             image = x68pic.decode(
                 buf,
@@ -402,8 +404,8 @@ class decode_with_show:
                 progress=self._on_progress,
                 progress_step=1,
             )
-        except SkipImage:
-            return None
+        finally:
+            self.viewer.decoding = False
         # 最終フレームは完成画像をそのまま出す（mode2や24bitも正しく表示される）
         self.viewer.show(np.asarray(image.convert("RGB")))
         return image
@@ -412,6 +414,8 @@ class decode_with_show:
         if not self._header_seen and "header" in self.aux:
             self.viewer.set_image_info(self.aux["header"])
             self._header_seen = True
+        if self.viewer.skip_decode:
+            return
         if done >= pixel.size:
             return
         drawstep = max(1, int(pixel.shape[1] * self.step))
@@ -564,17 +568,14 @@ def main(argv: list[str] | None = None):
                     closefd=False,
                 ) as stdout:
                     print(str(path).replace("\\", "/"), file=stdout)
-        except (Escape, SkipImage):
+        except Escape:
             raise
         except Exception as e:  # noqa: BLE001 - 1枚壊れていても次へ進む
             print(f"{type(e).__name__}: {e}: {path!s}", file=sys.stderr)
 
     try:
         for pic in collect_pic_paths(args.path):
-            try:
-                view(pic)
-            except SkipImage:
-                continue
+            view(pic)
     except Escape:
         return 0
     finally:
