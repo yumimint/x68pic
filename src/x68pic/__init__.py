@@ -26,6 +26,7 @@ __all__ = [
     "PicFormatError",
     "decode",
     "encode",
+    "exlz_decompress",
     "header",
     "new_header",
     "split_pic",

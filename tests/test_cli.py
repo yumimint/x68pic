@@ -205,7 +205,14 @@ def test_cli_batch_contact_sheet(tmp_path):
 
     out = tmp_path / "png"
     result = run_cli(
-        archive, "-o", out, "--sheet", "--sheet-cols", "2", "--sheet-rows", "2",
+        archive,
+        "-o",
+        out,
+        "--sheet",
+        "--sheet-cols",
+        "2",
+        "--sheet-rows",
+        "2",
         cwd=tmp_path,
     )
     assert result.returncode == 1  # broken.pic がある
@@ -221,7 +228,14 @@ def test_cli_batch_contact_sheet(tmp_path):
 
     # 再実行はシートもスキップ
     result = run_cli(
-        archive, "-o", out, "--sheet", "--sheet-cols", "2", "--sheet-rows", "2",
+        archive,
+        "-o",
+        out,
+        "--sheet",
+        "--sheet-cols",
+        "2",
+        "--sheet-rows",
+        "2",
         cwd=tmp_path,
     )
     assert "コンタクトシート: 0枚作成, 2枚スキップ" in result.stdout
@@ -250,12 +264,11 @@ def test_lightning_enter_during_decode_skips_only_decode(tmp_path):
     """展開中のEnterは画像を飛ばさず、完成画像を表示してpauseに入る。"""
     import io
 
-    import x68pic
+    import numpy as np
     from PIL import Image
 
+    import x68pic
     from x68pic.cli.lightning import decode_with_show
-
-    import numpy as np
 
     rng = np.random.default_rng(0)
     noise = Image.fromarray(rng.integers(0, 256, (64, 64, 3), dtype=np.uint8))
@@ -300,15 +313,17 @@ def test_batch_aspect_options(tmp_path):
     import io
     import zipfile
 
-    import x68pic
     from PIL import Image
 
+    import x68pic
     from x68pic.cli.batch import convert_batch
 
     def pic_bytes(comment=None):
         buf = io.BytesIO()
         x68pic.encode(
-            buf, Image.new("RGB", (512, 512), (255, 0, 0)), bpp=15,
+            buf,
+            Image.new("RGB", (512, 512), (255, 0, 0)),
+            bpp=15,
             comment=comment,
         )
         return buf.getvalue()

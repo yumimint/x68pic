@@ -18,6 +18,7 @@ http://retropc.net/x68000/software/graphics/pic/picheader.htm
     >>> ext.x68_screen
     'S'
 """
+
 import io
 from dataclasses import dataclass, field
 from fractions import Fraction

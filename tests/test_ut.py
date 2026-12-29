@@ -4,8 +4,9 @@ from x68pic import ut
 from x68pic.impl import MachineType, PICHeader
 
 
-def make_header(comment="", type=MachineType.X68, bpp=15, w=512, h=512,
-                aw=None, ah=None):
+def make_header(
+    comment="", type=MachineType.X68, bpp=15, w=512, h=512, aw=None, ah=None
+):
     return PICHeader(comment, 0, type, bpp, w, h, None, None, aw, ah, None)
 
 

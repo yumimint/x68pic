@@ -244,9 +244,7 @@ def test_encode_invalid_image():
         encode_to_bytes(np.zeros((4, 4), dtype=np.uint8))
     with pytest.raises(ValueError):
         # 3次元配列にパレットは不要
-        encode_to_bytes(
-            np.zeros((4, 4, 3), dtype=np.uint8), order="rgb", pal=[0, 0, 0]
-        )
+        encode_to_bytes(np.zeros((4, 4, 3), dtype=np.uint8), order="rgb", pal=[0, 0, 0])
 
 
 @pytest.mark.parametrize("mode", ["RGBA", "CMYK", "L", "LA"])
@@ -279,8 +277,10 @@ def test_decode_progress_callback(sample_image):
         progress_step=100,
     )
     assert len(calls) > 1
-    assert calls[-1] == ((sample_image.height, sample_image.width),
-                         sample_image.width * sample_image.height)
+    assert calls[-1] == (
+        (sample_image.height, sample_image.width),
+        sample_image.width * sample_image.height,
+    )
     assert [done for _, done in calls] == sorted(done for _, done in calls)
 
 

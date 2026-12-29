@@ -29,7 +29,9 @@ x68pic-lightning = "x68pic.cli.lightning:main"
 
 [dependency-groups]
 dev = [
+    "pre-commit>=4.6.2",
     "pytest>=8",
+    "ruff>=0.17.8",
 ]
 
 [tool.pytest.ini_options]
