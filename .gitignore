@@ -1,8 +1,18 @@
-.hg/
-.hgignore
-*.pyc
-*.egg-info/
+# Python-generated files
+__pycache__/
+*.py[oc]
 build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Test
+.pytest_cache/
+
+# etc
 .vscode/
 *.pic
 *.png

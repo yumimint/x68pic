@@ -1,29 +1,44 @@
 [project]
 name = "x68pic"
-version = "2026.4.10"
+version = "2026.12.29"
 authors = [{ name="yumimint", email="i.yumimint@gmail.com" }]
 description = "PIC Image decoder, encoder."
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 ]
 
 dependencies = [
-    "numpy",
-    "pillow"
+    "numpy>=2.2.6",
+    "pillow>=12.3.0",
 ]
 
 [project.optional-dependencies]
-dev = [
-    "build",
-    "twine",
+lightning = [
+    "glfw>=2.11.0",
+    "pyopengl>=3.1.10",
 ]
 
 [project.scripts]
 x68pic = "x68pic.cli.main:main"
+x68pic-lightning = "x68pic.cli.lightning:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[build-system]
+requires = ["uv_build>=0.13.1,<0.14.0"]
+build-backend = "uv_build"
 
 [project.urls]
 Repository = "https://github.com/yumimint/x68pic"
