@@ -25,10 +25,10 @@ from x68pic.impl import MachineType, PICHeader
 
 __all__ = [
     "ExtensionHeader",
-    "parse_extension_header",
-    "pixel_aspect",
     "display_aspect",
     "is_square_pixel",
+    "parse_extension_header",
+    "pixel_aspect",
 ]
 
 
@@ -74,8 +74,7 @@ def parse_extension_header(comment: str | bytes | None) -> ExtensionHeader | Non
         text = bytes(comment).decode("ShiftJIS", errors="surrogateescape")
     else:
         text = comment
-    if text.startswith("PIC"):
-        text = text[3:]
+    text = text.removeprefix("PIC")
     if not text.startswith("/MM/"):
         return None
     rest = text[4:]
