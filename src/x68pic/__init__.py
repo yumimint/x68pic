@@ -4,12 +4,12 @@ from x68pic.impl import (
     PicFormatError,
     decode,
     encode,
-    exlz_decompress,
     header,
     new_header,
     split_pic,
 )
 from x68pic.tools import Dither
+from x68pic.ut import exlz_decompress
 
 try:
     from importlib.metadata import PackageNotFoundError
