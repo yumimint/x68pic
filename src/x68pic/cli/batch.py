@@ -169,6 +169,7 @@ def convert_batch(
         aux: dict = {}
         try:
             image = x68pic.decode(io.BytesIO(data), aux_out=aux, partial=True)
+            assert isinstance(image, Image.Image)
         except Exception as e:  # noqa: BLE001 - 壊れたPICで全体を止めない
             print(f"NG: {name}: {e}", file=sys.stderr)
             ng += 1
