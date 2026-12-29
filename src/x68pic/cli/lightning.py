@@ -1,5 +1,20 @@
-"""x68pic-lightning: 稲妻が走る簡易PICビューア。"""
+"""x68pic-lightning: 稲妻が走る簡易PICビューア。
 
+GLFW + OpenGL でフルスクリーン表示する。依存は任意依存
+``x68pic[lightning]`` (glfw / PyOpenGL) で、デコーダ・エンコーダ本体には
+含まれない。
+
+キー操作:
+    Esc / Q     終了
+    Space / →   次の画像へ（デコード中はスキップ）
+    P           一時停止 / 再開
+    A           アスペクト補正の切り替え（実機表示比率 ⇔ 正方形ピクセル）
+    F           フルスクリーン / ウィンドウ切り替え
+    L           補間（ニアレスト ⇔ リニア）切り替え
+    M           マーク（パスを標準出力へ。--pause 中に有効）
+"""
+
+import ctypes
 import sys
 import time
 from argparse import ArgumentParser, ArgumentTypeError
@@ -9,11 +24,14 @@ from pathlib import Path
 import numpy as np
 
 try:
-    import cv2
-except ImportError:  # OpenCVは任意依存
-    cv2 = None  # type: ignore[assignment]
+    import glfw
+    from OpenGL import GL
+except ImportError:  # 任意依存が入っていない
+    glfw = None  # type: ignore[assignment]
+    GL = None  # type: ignore[assignment]
 
 import x68pic
+from x68pic import MachineType
 from x68pic.impl import _FORMATS
 from x68pic.tools import decode_color
 
@@ -22,85 +40,379 @@ class Escape(Exception):
     pass
 
 
-class WindowClosed(Escape):
+class SkipImage(Exception):
     pass
 
 
 WINNAME = "x68pic-lightning"
 
-
-def imshow(im):
-    cv2.imshow(WINNAME, im)
-    return waitKey()
-
-
-def setWindowTitle(s: str):
-    cv2.setWindowTitle(WINNAME, WINNAME + f": {s}")
-
-
-def waitKey(msec=1):
-    key = cv2.waitKey(msec)
-    # 一見するとキーを待つだけの簡単な関数、しかしその正体は！
-    # cv2.imshowを影で支える縁の下の力持ちなのです。
-    if key == 27:
-        raise Escape
-    if cv2.getWindowProperty(WINNAME, cv2.WND_PROP_VISIBLE) < 1:
-        raise WindowClosed
-    return key
+# 実機で表示されていた画面アスペクト比（既知の解像度）
+_DISPLAY_ASPECT = {
+    (256, 256): 4 / 3,
+    (512, 512): 4 / 3,
+    (512, 256): 4 / 3,
+    (768, 512): 3 / 2,
+    (640, 400): 4 / 3,
+    (640, 480): 4 / 3,
+    (1024, 1024): 4 / 3,
+}
 
 
-def pause(duration: float | str | None):
-    # duration=="unset" --pause未指定 (ポーズしない)
-    # duration==None --pause 引数無し (時間無制限)
-    key = -1
-    if duration is None:
-        while True:
-            key = waitKey()
-            if key > 0:
+def display_aspect(
+    width: int,
+    height: int,
+    *,
+    machine: MachineType | None = None,
+    aw: int | None = None,
+    ah: int | None = None,
+    corrected: bool = True,
+) -> float:
+    """表示アスペクト比（横/縦）を返す。
+
+    corrected=False なら正方形ピクセルとして width/height。
+    corrected=True なら実機表示に寄せる:
+    GPヘッダの aw/ah があればそれを、既知の解像度なら実機の画面比率を、
+    X68000の512x512以下の画像ならピクセルアスペクト 4:3 を使う。
+    """
+    if not corrected or width <= 0 or height <= 0:
+        return width / height if height else 1.0
+    if aw and ah and (aw, ah) != (1, 1):
+        return aw / ah
+    if (width, height) in _DISPLAY_ASPECT:
+        return _DISPLAY_ASPECT[(width, height)]
+    if machine is MachineType.X68 and width <= 512 and height <= 512:
+        return width / height * 4 / 3
+    return width / height
+
+
+def compute_viewport(
+    fb_w: int, fb_h: int, aspect: float
+) -> tuple[int, int, int, int]:
+    """アスペクト比を保って最大化し中央配置するビューポート (x, y, w, h)。"""
+    if fb_w <= 0 or fb_h <= 0 or aspect <= 0:
+        return 0, 0, max(fb_w, 0), max(fb_h, 0)
+    if fb_w / fb_h > aspect:
+        vp_h = fb_h
+        vp_w = max(1, round(vp_h * aspect))
+        return (fb_w - vp_w) // 2, 0, vp_w, vp_h
+    vp_w = fb_w
+    vp_h = max(1, round(vp_w / aspect))
+    return 0, (fb_h - vp_h) // 2, vp_w, vp_h
+
+
+_VERTEX_SHADER = """
+#version 330 core
+layout(location = 0) in vec2 aPos;
+layout(location = 1) in vec2 aUv;
+out vec2 vUv;
+void main() {
+    vUv = aUv;
+    gl_Position = vec4(aPos, 0.0, 1.0);
+}
+"""
+
+_FRAGMENT_SHADER = """
+#version 330 core
+in vec2 vUv;
+out vec4 fragColor;
+uniform sampler2D uTex;
+void main() {
+    fragColor = texture(uTex, vUv);
+}
+"""
+
+
+class Viewer:
+    """GLFWウィンドウとテクスチャ表示を管理する。"""
+
+    def __init__(
+        self,
+        *,
+        fullscreen: bool = True,
+        monitor_index: int = 0,
+        corrected: bool = True,
+        linear: bool = False,
+    ):
+        if glfw is None:
+            raise RuntimeError(
+                "glfw / PyOpenGL が必要です: pip install 'x68pic[lightning]'"
+            )
+        self.fullscreen = fullscreen
+        self.corrected = corrected
+        self.linear = linear
+        self.paused = False
+        self.marked = False
+        self._skip = False
+        self._aspect_dirty = False
+        self._image_size = (0, 0)
+        self._machine: MachineType | None = None
+        self._aw: int | None = None
+        self._ah: int | None = None
+        self._tex_size = (0, 0)
+
+        if not glfw.init():
+            raise RuntimeError("GLFWの初期化に失敗しました")
+        try:
+            monitors = glfw.get_monitors()
+            if not monitors:
+                raise RuntimeError("モニタが見つかりません")
+            self.monitor = monitors[min(monitor_index, len(monitors) - 1)]
+            mode = glfw.get_video_mode(self.monitor)
+            self._monitor_size = (mode.size.width, mode.size.height)
+            self._monitor_pos = glfw.get_monitor_pos(self.monitor)
+
+            glfw.window_hint(glfw.CONTEXT_VERSION_MAJOR, 3)
+            glfw.window_hint(glfw.CONTEXT_VERSION_MINOR, 3)
+            glfw.window_hint(glfw.OPENGL_PROFILE, glfw.OPENGL_CORE_PROFILE)
+            glfw.window_hint(glfw.OPENGL_FORWARD_COMPAT, True)
+            if fullscreen:
+                glfw.window_hint(glfw.DECORATED, glfw.FALSE)
+                glfw.window_hint(glfw.RESIZABLE, glfw.FALSE)
+                width, height = self._monitor_size
+            else:
+                width, height = 960, 720
+            self.window = glfw.create_window(width, height, WINNAME, None, None)
+            if not self.window:
+                raise RuntimeError("ウィンドウの作成に失敗しました")
+            if fullscreen:
+                glfw.set_window_pos(self.window, *self._monitor_pos)
+            glfw.make_context_current(self.window)
+            glfw.swap_interval(1)
+            glfw.set_key_callback(self.window, self._on_key)
+            glfw.set_mouse_button_callback(self.window, self._on_mouse)
+            if fullscreen:
+                glfw.set_input_mode(self.window, glfw.CURSOR, glfw.CURSOR_HIDDEN)
+            self._init_gl()
+        except Exception:
+            glfw.terminate()
+            raise
+
+    def _init_gl(self):
+        def compile_shader(source, kind):
+            shader = GL.glCreateShader(kind)
+            GL.glShaderSource(shader, source)
+            GL.glCompileShader(shader)
+            if not GL.glGetShaderiv(shader, GL.GL_COMPILE_STATUS):
+                raise RuntimeError(GL.glGetShaderInfoLog(shader).decode())
+            return shader
+
+        vs = compile_shader(_VERTEX_SHADER, GL.GL_VERTEX_SHADER)
+        fs = compile_shader(_FRAGMENT_SHADER, GL.GL_FRAGMENT_SHADER)
+        self.program = GL.glCreateProgram()
+        GL.glAttachShader(self.program, vs)
+        GL.glAttachShader(self.program, fs)
+        GL.glLinkProgram(self.program)
+        GL.glDeleteShader(vs)
+        GL.glDeleteShader(fs)
+        if not GL.glGetProgramiv(self.program, GL.GL_LINK_STATUS):
+            raise RuntimeError(GL.glGetProgramInfoLog(self.program).decode())
+
+        # 位置 (x, y) と UV。画像は上から下なので V を反転する
+        vertices = np.array(
+            [
+                -1, -1, 0, 1,
+                1, -1, 1, 1,
+                1, 1, 1, 0,
+                -1, -1, 0, 1,
+                1, 1, 1, 0,
+                -1, 1, 0, 0,
+            ],
+            dtype=np.float32,
+        )
+        self.vao = GL.glGenVertexArrays(1)
+        self.vbo = GL.glGenBuffers(1)
+        GL.glBindVertexArray(self.vao)
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.vbo)
+        GL.glBufferData(
+            GL.GL_ARRAY_BUFFER, vertices.nbytes, vertices, GL.GL_STATIC_DRAW
+        )
+        stride = 4 * vertices.itemsize
+        GL.glEnableVertexAttribArray(0)
+        GL.glVertexAttribPointer(0, 2, GL.GL_FLOAT, GL.GL_FALSE, stride, None)
+        GL.glEnableVertexAttribArray(1)
+        GL.glVertexAttribPointer(
+            1, 2, GL.GL_FLOAT, GL.GL_FALSE, stride,
+            ctypes.c_void_p(2 * vertices.itemsize),
+        )
+        self.texture = GL.glGenTextures(1)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, self.texture)
+        GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_EDGE)
+        self._apply_filter()
+        GL.glClearColor(0, 0, 0, 1)
+
+    def _apply_filter(self):
+        filt = GL.GL_LINEAR if self.linear else GL.GL_NEAREST
+        GL.glBindTexture(GL.GL_TEXTURE_2D, self.texture)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, filt)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, filt)
+
+    def close(self):
+        if getattr(self, "window", None):
+            glfw.destroy_window(self.window)
+            self.window = None
+        glfw.terminate()
+
+    # -- 入力 ------------------------------------------------------------
+    def _on_key(self, _window, key, _scancode, action, _mods):
+        if action != glfw.PRESS:
+            return
+        if key in (glfw.KEY_ESCAPE, glfw.KEY_Q):
+            glfw.set_window_should_close(self.window, True)
+        elif key in (glfw.KEY_SPACE, glfw.KEY_ENTER, glfw.KEY_RIGHT):
+            self._skip = True
+        elif key == glfw.KEY_P:
+            self.paused = not self.paused
+        elif key == glfw.KEY_A:
+            self.corrected = not self.corrected
+            self._aspect_dirty = True
+            print(
+                "アスペクト補正: " + ("実機表示比率" if self.corrected else "正方形ピクセル"),
+                file=sys.stderr,
+            )
+        elif key == glfw.KEY_F:
+            self._toggle_fullscreen()
+        elif key == glfw.KEY_L:
+            self.linear = not self.linear
+            self._apply_filter()
+            self._aspect_dirty = True
+        elif key == glfw.KEY_M:
+            self.marked = True
+
+    def _on_mouse(self, _window, button, action, _mods):
+        if button == glfw.MOUSE_BUTTON_LEFT and action == glfw.PRESS:
+            self._skip = True
+
+    def _toggle_fullscreen(self):
+        self.fullscreen = not self.fullscreen
+        if self.fullscreen:
+            glfw.set_window_attrib(self.window, glfw.DECORATED, glfw.FALSE)
+            glfw.set_window_size(self.window, *self._monitor_size)
+            glfw.set_window_pos(self.window, *self._monitor_pos)
+            glfw.set_input_mode(self.window, glfw.CURSOR, glfw.CURSOR_HIDDEN)
+        else:
+            glfw.set_window_attrib(self.window, glfw.DECORATED, glfw.TRUE)
+            glfw.set_window_size(self.window, 960, 720)
+            glfw.set_input_mode(self.window, glfw.CURSOR, glfw.CURSOR_NORMAL)
+        self._aspect_dirty = True
+
+    def _check_events(self):
+        glfw.poll_events()
+        if glfw.window_should_close(self.window):
+            raise Escape
+        if self._skip:
+            self._skip = False
+            raise SkipImage
+
+    # -- 表示 ------------------------------------------------------------
+    def set_image_info(self, header):
+        self._machine = header.type
+        self._aw = header.aw
+        self._ah = header.ah
+        self.marked = False
+        self.paused = False
+        self._skip = False
+
+    def show(self, rgb: np.ndarray):
+        """RGB配列 (H, W, 3) をアスペクト補正して最大サイズで表示する。"""
+        height, width = rgb.shape[:2]
+        self._image_size = (width, height)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, self.texture)
+        if self._tex_size != (width, height):
+            GL.glTexImage2D(
+                GL.GL_TEXTURE_2D, 0, GL.GL_RGB8, width, height, 0,
+                GL.GL_RGB, GL.GL_UNSIGNED_BYTE, np.ascontiguousarray(rgb),
+            )
+            self._tex_size = (width, height)
+        else:
+            GL.glTexSubImage2D(
+                GL.GL_TEXTURE_2D, 0, 0, 0, width, height,
+                GL.GL_RGB, GL.GL_UNSIGNED_BYTE, np.ascontiguousarray(rgb),
+            )
+        self._draw()
+        self._check_events()
+        while self.paused:
+            glfw.wait_events_timeout(0.1)
+            if glfw.window_should_close(self.window):
+                raise Escape
+            if self._skip:
+                self._skip = False
+                raise SkipImage
+            if self._aspect_dirty:
+                self._draw()
+
+    def _draw(self):
+        fb_w, fb_h = glfw.get_framebuffer_size(self.window)
+        width, height = self._image_size
+        aspect = display_aspect(
+            width, height,
+            machine=self._machine, aw=self._aw, ah=self._ah,
+            corrected=self.corrected,
+        )
+        GL.glViewport(*compute_viewport(fb_w, fb_h, aspect))
+        GL.glClear(GL.GL_COLOR_BUFFER_BIT)
+        GL.glUseProgram(self.program)
+        GL.glBindVertexArray(self.vao)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, self.texture)
+        GL.glDrawArrays(GL.GL_TRIANGLES, 0, 6)
+        glfw.swap_buffers(self.window)
+        self._aspect_dirty = False
+
+    def wait_pause(self, duration: float | str | None) -> bool:
+        """表示後の待ち。マークされたら True。"""
+        if duration == "unset":
+            return self.marked
+        expiry = None if duration is None else time.time() + duration
+        self._skip = False
+        while expiry is None or time.time() < expiry:
+            glfw.wait_events_timeout(0.05)
+            if glfw.window_should_close(self.window):
+                raise Escape
+            if self._aspect_dirty:
+                self._draw()
+            if self._skip:
+                self._skip = False
                 break
-            time.sleep(0.1)
-    elif isinstance(duration, float):
-        expiry = time.time() + duration
-        while time.time() < expiry:
-            key = waitKey()
-            if key > 0:
-                break
-            time.sleep(0.1)
-    return key
+        return self.marked
 
 
 class decode_with_show:
     """デコードの途中経過を逐次表示しながらPICを読む。"""
 
-    def __init__(self, step: float):
+    def __init__(self, viewer: Viewer, step: float):
+        self.viewer = viewer
         self.step = step
         self.aux: dict = {}
-        self.skip = False
-        self.pause = False
         self._clut: np.ndarray | None = None
         self._clut_ready = False
         self._next_show = 0
+        self._header_seen = False
 
     def __call__(self, buf):
         self.aux = {}
-        self.skip = False
-        self.pause = False
         self._clut = None
         self._clut_ready = False
         self._next_show = 0
-        image = x68pic.decode(
-            buf,
-            aux_out=self.aux,
-            progress=self._on_progress,
-            progress_step=1,
-        )
+        self._header_seen = False
+        try:
+            image = x68pic.decode(
+                buf,
+                aux_out=self.aux,
+                progress=self._on_progress,
+                progress_step=1,
+            )
+        except SkipImage:
+            return None
         # 最終フレームは完成画像をそのまま出す（mode2や24bitも正しく表示される）
-        rgb = np.asarray(image.convert("RGB"))
-        imshow(rgb[:, :, ::-1])
+        self.viewer.show(np.asarray(image.convert("RGB")))
         return image
 
     def _on_progress(self, pixel: np.ndarray, done: int):
-        if self.skip or done >= pixel.size:
+        if not self._header_seen and "header" in self.aux:
+            self.viewer.set_image_info(self.aux["header"])
+            self._header_seen = True
+        if done >= pixel.size:
             return
         drawstep = max(1, int(pixel.shape[1] * self.step))
         if self._next_show == 0:
@@ -108,12 +420,7 @@ class decode_with_show:
         if done < self._next_show:
             return
         self._next_show = done + drawstep
-        if self.pause:
-            while waitKey() <= 0:
-                time.sleep(0.1)
-            self.pause = False
-            return
-        self._show(pixel)
+        self.viewer.show(self._to_rgb(pixel))
 
     def _make_clut(self) -> np.ndarray | None:
         hd = self.aux["header"]
@@ -125,9 +432,9 @@ class decode_with_show:
             format = self.aux["pal_format"]
         else:
             pal = np.arange(1 << hd.bpp, dtype=np.uint32)
-        return decode_color(pal, format, order="bgr")[0]
+        return decode_color(pal, format, order="rgb")[0]
 
-    def _show(self, pix: np.ndarray):
+    def _to_rgb(self, pix: np.ndarray) -> np.ndarray:
         if not self._clut_ready:
             self._clut = self._make_clut()
             self._clut_ready = True
@@ -136,15 +443,8 @@ class decode_with_show:
             b, r, g, _a = np.moveaxis(
                 pix.view(dtype=np.uint8).reshape(pix.shape + (4,)), -1, 0
             )
-            im = np.dstack([b, g, r])
-        else:
-            im = self._clut[pix]
-        key = imshow(im)
-        if key > 0:
-            if key == ord("p"):
-                self.pause = True
-            else:
-                self.skip = True
+            return np.dstack([r, g, b])
+        return self._clut[pix]
 
 
 def collect_pic_paths(paths: Iterable[Path]) -> list[Path]:
@@ -206,31 +506,54 @@ def build_parser() -> ArgumentParser:
         nargs="?",
         help="After the image is displayed, wait for key input for SEC seconds.",
     )
+    parser.add_argument(
+        "--windowed",
+        action="store_true",
+        help="start in a window instead of fullscreen (F toggles)",
+    )
+    parser.add_argument(
+        "--monitor", type=int, default=0, metavar="N", help="monitor index"
+    )
+    parser.add_argument(
+        "--square",
+        action="store_true",
+        help="start with square pixels instead of aspect correction (A toggles)",
+    )
+    parser.add_argument(
+        "--linear",
+        action="store_true",
+        help="linear filtering instead of nearest neighbor (L toggles)",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None):
     parser = build_parser()
     args = parser.parse_args(argv)
-    if cv2 is None:
+    if glfw is None:
         print(
-            "OpenCV is required: pip install 'x68pic[lightning]'",
+            "glfw / PyOpenGL が必要です: pip install 'x68pic[lightning]'",
             file=sys.stderr,
         )
         return 1
     if not args.path:
         parser.error("path is required")
 
+    viewer = Viewer(
+        fullscreen=not args.windowed,
+        monitor_index=args.monitor,
+        corrected=not args.square,
+        linear=args.linear,
+    )
+
     def view(path: Path):
-        setWindowTitle(path.name)
-        decode = decode_with_show(args.step)
+        decode = decode_with_show(viewer, args.step)
         try:
             with path.open("rb") as f:
-                decode(f)
-            # マークキー(M)が押されたらpathを標準出力する
-            if pause(args.pause) in [ord(c) for c in "Mm"]:
+                image = decode(f)
+            if image is not None and viewer.wait_pause(args.pause):
                 # Windows環境でもLFに統一する (CRが邪魔になる)
-                # x68pic-lightning.exe d:/emu/x68 --pause | xargs cp -pv --target-directory=.
+                # x68pic-lightning d:/emu/x68 --pause | xargs cp -pv --target-directory=.
                 with open(
                     sys.stdout.fileno(),
                     mode=sys.stdout.mode,
@@ -241,18 +564,21 @@ def main(argv: list[str] | None = None):
                     closefd=False,
                 ) as stdout:
                     print(str(path).replace("\\", "/"), file=stdout)
-        except Escape:
+        except (Escape, SkipImage):
             raise
         except Exception as e:  # noqa: BLE001 - 1枚壊れていても次へ進む
             print(f"{type(e).__name__}: {e}: {path!s}", file=sys.stderr)
 
     try:
         for pic in collect_pic_paths(args.path):
-            view(pic)
+            try:
+                view(pic)
+            except SkipImage:
+                continue
     except Escape:
         return 0
     finally:
-        cv2.destroyAllWindows()
+        viewer.close()
     return 0
 
 

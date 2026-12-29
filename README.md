@@ -32,7 +32,7 @@ pip install .
 pip install git+https://github.com/yumimint/x68pic.git
 ```
 
-※ 依存ライブラリ: numpy, pillow（x68pic-lightning を使う場合のみ OpenCV も必要です）
+※ 依存ライブラリ: numpy, pillow（x68pic-lightning を使う場合のみ glfw / PyOpenGL も必要です）
 
 ## 使い方
 
@@ -65,13 +65,31 @@ RGB順の配列なら `order="rgb"` を指定してください。
 
 #### x68pic-lightning コマンド
 
-`usage: x68pic-lightning [-h] [--step STEP] [--pause [SEC]] [path ...]`
+`usage: x68pic-lightning [-h] [--step STEP] [--pause [SEC]] [--windowed] [--monitor N] [--square] [--linear] [path ...]`
 
 簡易PICビューアです。名前の通り稲妻が走ります。
+GLFW + OpenGL でフルスクリーン表示し、アスペクト補正して最大サイズで表示します。
 `path`で指定したファイルを表示します。
 ディレクトリを指定すると配下の*.picを探し出して表示します。
 
 ![x68pic-lightning](https://raw.githubusercontent.com/yumimint/x68pic/refs/heads/develop/pic-lightning.jpg) [元画像](https://copilot.microsoft.com/imagine/UHQKECaEAQNBAnSGFjeRG)
+
+キー操作:
+
+| キー | 動作 |
+| ---- | ---- |
+| Esc / Q | 終了 |
+| Space / → / クリック | 次の画像へ（デコード中はスキップ） |
+| P | 一時停止 / 再開 |
+| A | アスペクト補正の切り替え（実機表示比率 ⇔ 正方形ピクセル） |
+| F | フルスクリーン / ウィンドウ切り替え |
+| L | 補間の切り替え（ニアレスト ⇔ リニア） |
+| M | マーク（--pause 中にパスを標準出力） |
+
+アスペクト補正は、512x512→4:3、768x512→3:2 のように実機の表示比率に寄せます。
+GP形式でヘッダにアスペクト情報（aw/ah）があればそれを使います。
+正方形ピクセルで起動したい場合は `--square`、ウィンドウ表示は `--windowed`、
+表示モニタは `--monitor N` で指定できます。
 
 --pauseオプションのポーズ中に*mキー*を押すとそのファイルのパスを標準出力します。
 以下のような活用が可能です。
@@ -83,7 +101,8 @@ x68pic-lightning /path/to/collection --pause | xargs cp -pv --target-directory=.
 
 遅すぎて焦れったいときは--stepを大きくするとよいです。
 
-OpenCVを使うので、lightning オプション付きでインストールしてください。
+デコーダ・エンコーダが本体なので、表示まわりの依存は任意依存です。
+lightning オプション付きでインストールしてください。
 
 ```shell
 pip install 'x68pic[lightning]'
