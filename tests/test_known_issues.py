@@ -168,3 +168,26 @@ def test_partial_decode_truncated(sample_image):
     aux = {}
     x68pic.decode(data, aux_out=aux, partial=True)
     assert aux["truncated"] is False
+
+
+# ExLZ圧縮されたPIC。Final Max-Speed XII の MAXSPEED.PIC (133バイト) そのもの。
+EXLZ_SAMPLE = bytes.fromhex(
+    "45784c5a1a10000004fb00000077fb5049431a00f8ff0f0200feff0037dff800886fbfffc0120bf7f802613effff00501fdfe00a82fffbfc01603f7f802ef803eff80187f8ff30cff00615fe00c2fe3fc01837f803043eda605ff900c1e3f2081ff2615fe00c330fced7dc310fd017ffd005ffc1d0ff70d04cf77970a07c4dfe40080000ff"
+)
+
+
+def test_exlz_compressed_pic():
+    hd = x68pic.header(EXLZ_SAMPLE)
+    assert (hd.width, hd.height, hd.bpp) == (512, 512, 15)
+    im = x68pic.decode(EXLZ_SAMPLE)
+    assert im.size == (512, 512)
+    raw = x68pic.exlz_decompress(EXLZ_SAMPLE)
+    assert len(raw) == 1275
+    assert raw.startswith(b"PIC")
+
+
+def test_exlz_decompress_rejects_garbage():
+    with pytest.raises(x68pic.PicFormatError):
+        x68pic.exlz_decompress(b"not exlz data at all")
+    with pytest.raises(x68pic.PicFormatError):
+        x68pic.exlz_decompress(EXLZ_SAMPLE[:60])  # 途中で切れている
