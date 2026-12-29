@@ -227,19 +227,8 @@ def test_cli_batch_contact_sheet(tmp_path):
     assert "コンタクトシート: 0枚作成, 2枚スキップ" in result.stdout
 
 
-def test_lightning_display_aspect():
-    from x68pic import MachineType
-    from x68pic.cli.lightning import compute_viewport, display_aspect
-
-    # 正方形ピクセル
-    assert display_aspect(512, 512, corrected=False) == 1.0
-    # 実機補正: 512x512 -> 4:3、768x512 -> 3:2
-    assert display_aspect(512, 512, machine=MachineType.X68) == 4 / 3
-    assert display_aspect(768, 512, machine=MachineType.X68) == 3 / 2
-    # 512以下のX68画像はピクセルアスペクト4:3
-    assert display_aspect(512, 384, machine=MachineType.X68) == 16 / 9
-    # GPヘッダのaw/ah優先
-    assert display_aspect(512, 512, aw=3, ah=2) == 3 / 2
+def test_lightning_compute_viewport():
+    from x68pic.cli.lightning import compute_viewport
 
     # 1920x1080に4:3を最大表示すると左右に黒帯
     assert compute_viewport(1920, 1080, 4 / 3) == (240, 0, 1440, 1080)

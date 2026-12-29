@@ -32,7 +32,7 @@ except ImportError:  # 任意依存が入っていない
     GL = None  # type: ignore[assignment]
 
 import x68pic
-from x68pic import MachineType
+from x68pic import ut
 from x68pic.impl import _FORMATS
 from x68pic.tools import decode_color
 
@@ -42,45 +42,6 @@ class Escape(Exception):
 
 
 WINNAME = "x68pic-lightning"
-
-# 実機で表示されていた画面アスペクト比（既知の解像度）
-_DISPLAY_ASPECT = {
-    (256, 256): 4 / 3,
-    (512, 512): 4 / 3,
-    (512, 256): 4 / 3,
-    (768, 512): 3 / 2,
-    (640, 400): 4 / 3,
-    (640, 480): 4 / 3,
-    (1024, 1024): 4 / 3,
-}
-
-
-def display_aspect(
-    width: int,
-    height: int,
-    *,
-    machine: MachineType | None = None,
-    aw: int | None = None,
-    ah: int | None = None,
-    corrected: bool = True,
-) -> float:
-    """表示アスペクト比（横/縦）を返す。
-
-    corrected=False なら正方形ピクセルとして width/height。
-    corrected=True なら実機表示に寄せる:
-    GPヘッダの aw/ah があればそれを、既知の解像度なら実機の画面比率を、
-    X68000の512x512以下の画像ならピクセルアスペクト 4:3 を使う。
-    """
-    if not corrected or width <= 0 or height <= 0:
-        return width / height if height else 1.0
-    if aw and ah and (aw, ah) != (1, 1):
-        return aw / ah
-    if (width, height) in _DISPLAY_ASPECT:
-        return _DISPLAY_ASPECT[(width, height)]
-    if machine is MachineType.X68 and width <= 512 and height <= 512:
-        return width / height * 4 / 3
-    return width / height
-
 
 def compute_viewport(
     fb_w: int, fb_h: int, aspect: float
@@ -144,9 +105,7 @@ class Viewer:
         self._skip = False
         self._aspect_dirty = False
         self._image_size = (0, 0)
-        self._machine: MachineType | None = None
-        self._aw: int | None = None
-        self._ah: int | None = None
+        self._header = None
         self._tex_size = (0, 0)
 
         if not glfw.init():
@@ -312,9 +271,7 @@ class Viewer:
 
     # -- 表示 ------------------------------------------------------------
     def set_image_info(self, header):
-        self._machine = header.type
-        self._aw = header.aw
-        self._ah = header.ah
+        self._header = header
         self.marked = False
         self.paused = False
         self._skip = False
@@ -347,11 +304,11 @@ class Viewer:
     def _draw(self):
         fb_w, fb_h = glfw.get_framebuffer_size(self.window)
         width, height = self._image_size
-        aspect = display_aspect(
-            width, height,
-            machine=self._machine, aw=self._aw, ah=self._ah,
-            corrected=self.corrected,
-        )
+        if self.corrected and self._header is not None:
+            # 拡張ヘッダ等を踏まえた実機表示比率 (x68pic.ut)
+            aspect = float(ut.display_aspect(self._header))
+        else:
+            aspect = width / height if height else 1.0
         GL.glViewport(*compute_viewport(fb_w, fb_h, aspect))
         GL.glClear(GL.GL_COLOR_BUFFER_BIT)
         GL.glUseProgram(self.program)
