@@ -37,10 +37,146 @@ PICHeader = namedtuple(
 )
 
 
-def header(buf: BinaryIO | bytes) -> PICHeader:
-    """PICファイルのヘッダだけを読み出します。"""
+def exlz_decompress(data: bytes) -> bytes:
+    """ExLZ形式のデータを展開します。
+
+    ExLZは Final Max-Speed (SxT) などで使われた圧縮形式で、
+    PICファイルが丸ごと圧縮されていることがあります。
+    ヘッダは ``ExLZ`` + 2バイト + 展開後サイズ(BE32) + 圧縮サイズ(BE32)。
+    展開ルーチンはディスク同梱の ExLZz.X を解析して移植しました。
+    """
+    if len(data) < 14 or data[:4] != b"ExLZ":
+        raise PicFormatError("not ExLZ data")
+    orig_size = int.from_bytes(data[6:10], "big")
+    comp_size = int.from_bytes(data[10:14], "big")
+    src = data[14 : 14 + comp_size]
+    if len(src) < comp_size:
+        raise PicFormatError("truncated ExLZ data")
+    if orig_size > 256 * 1024 * 1024:
+        raise PicFormatError(f"ExLZ original size {orig_size} is too large")
+
+    out = bytearray()
+    pos = 0
+    flag = 0
+    nbits = 1  # 最初の getbit でフラグバイトを読み込む
+
+    def getbit() -> int:
+        nonlocal pos, flag, nbits
+        nbits -= 1
+        if nbits == 0:
+            if pos >= len(src):
+                raise PicFormatError("truncated ExLZ stream")
+            flag = src[pos]
+            pos += 1
+            nbits = 8
+        bit = flag >> 7
+        flag = (flag << 1) & 0xFF
+        return bit
+
+    def nextbyte() -> int:
+        nonlocal pos
+        if pos >= len(src):
+            raise PicFormatError("truncated ExLZ stream")
+        b = src[pos]
+        pos += 1
+        return b
+
+    def copy(offset: int, length: int):
+        # offset は現在位置からの符号付き変位 (負)
+        start = len(out) + offset
+        if start < 0:
+            raise PicFormatError("ExLZ copy offset out of range")
+        for i in range(length):
+            out.append(out[start + i])
+
+    def addx(d5: int) -> int:
+        # addx.b d5,d5 (X = 直前の getbit) 相当。d5 は 0xFF から始まる
+        return ((d5 << 1) + getbit()) & 0xFF
+
+    while True:
+        if getbit():
+            out.append(nextbyte())
+            continue
+        if not getbit():
+            # 長さ2の短い一致
+            if not getbit():
+                b = nextbyte()
+                if b == 0xFF:
+                    break  # 終端
+                copy(b - 0x100, 2)
+            else:
+                d5 = 0xFF
+                for _ in range(3):
+                    d5 = addx(d5)
+                word = ((d5 << 8) | nextbyte()) - 0x100
+                copy(word - 0x10000 if word >= 0x8000 else word, 2)
+            continue
+        # 長い一致: まず変位
+        d5 = addx(0xFF)
+        if getbit():
+            word = (d5 << 8) | nextbyte()
+            offset = word - 0x10000 if word >= 0x8000 else word
+        else:
+            d4 = 0x200
+            for _ in range(3):
+                if getbit():
+                    break
+                d5 = addx(d5)
+                d4 *= 2
+            word = (((d5 << 8) | nextbyte()) - d4) & 0xFFFF
+            offset = word - 0x10000 if word >= 0x8000 else word
+        # 長さ: ユーナリ符号 + 拡張
+        if getbit():
+            length = 3
+        elif getbit():
+            length = 4
+        elif getbit():
+            length = 5
+        elif getbit():
+            length = 6
+        elif not getbit():
+            if getbit():
+                length = nextbyte() + 0x11
+            else:
+                d0 = 0
+                for _ in range(3):
+                    d0 = (d0 << 1) | getbit()
+                length = 9 + d0
+        elif not getbit():
+            length = 7
+        else:
+            length = 8
+        copy(offset, length)
+        if len(out) > orig_size:
+            raise PicFormatError("ExLZ decompressed size exceeds header")
+
+    if len(out) != orig_size:
+        raise PicFormatError(
+            f"ExLZ decompressed size {len(out)} != header {orig_size}"
+        )
+    return bytes(out)
+
+
+def _unwrap_exlz(buf: BinaryIO | bytes) -> BinaryIO | bytes:
+    """ExLZで圧縮されていたら展開した bytes を、そうでなければ入力を返す。"""
+    if isinstance(buf, (bytes, bytearray)):
+        return exlz_decompress(bytes(buf)) if buf[:4] == b"ExLZ" else buf
     try:
-        return _read_header(BitStream(buf))
+        pos = buf.tell()
+        magic = buf.read(4)
+        if magic == b"ExLZ":
+            return exlz_decompress(magic + buf.read())
+        buf.seek(pos)
+        return buf
+    except (OSError, AttributeError):
+        data = buf.read()
+        return exlz_decompress(data) if data[:4] == b"ExLZ" else io.BytesIO(data)
+
+
+def header(buf: BinaryIO | bytes) -> PICHeader:
+    """PICファイルのヘッダだけを読み出します。ExLZ圧縮にも対応します。"""
+    try:
+        return _read_header(BitStream(_unwrap_exlz(buf)))
     except EOFError as e:
         raise PicFormatError(str(e)) from e
 
@@ -52,6 +188,7 @@ def decode(
     *,
     progress: Callable[[np.ndarray, int], None] | None = None,
     progress_step: int | None = None,
+    partial: bool = False,
 ) -> IMG | None:
     """
     PIC画像ファイルをデコードします
@@ -72,6 +209,8 @@ def decode(
         配列は書き換え続けるので、保持する場合はコピーしてください
     :param progress_step: progress を呼ぶ間隔（ピクセル数）。
         未指定なら画像の横幅ごと
+    :param partial: True なら、途中で切れているPICでも読めたところまで
+        デコードして返す（残りは0）。aux_out["truncated"] が True になる
 
     :returns: デコードされた画像 (NumPy or Pillow Image)
     """
@@ -82,14 +221,19 @@ def decode(
         elif type != "pil":
             raise ValueError(f"{type} is not a valid type")
 
-    bs = BitStream(buf)
+    bs = BitStream(_unwrap_exlz(buf))
     aux_out = aux_out if aux_out is not None else {}
     try:
         hd = _read_header(bs)
         hd_size = bs.size
         aux_out["header"] = hd
         pixel, format, pal, pal_format = _decode_body(
-            hd, bs, aux_out, progress=progress, progress_step=progress_step
+            hd,
+            bs,
+            aux_out,
+            progress=progress,
+            progress_step=progress_step,
+            partial=partial,
         )
     except EOFError as e:
         raise PicFormatError(str(e)) from e
@@ -116,7 +260,7 @@ def decode(
     return im
 
 
-def _decode_body(hd, bs, aux_out, *, progress=None, progress_step=None):
+def _decode_body(hd, bs, aux_out, *, progress=None, progress_step=None, partial=False):
     dtype = np.uint8 if hd.bpp <= 8 else (np.uint16 if hd.bpp <= 16 else np.uint32)
     pixel = np.zeros((hd.height, hd.width), dtype=dtype)
 
@@ -127,20 +271,29 @@ def _decode_body(hd, bs, aux_out, *, progress=None, progress_step=None):
         m = hd.pal_bits or 0
         n = (m * 3) or 16
         pal_format = "g5r5b5i1" if m == 0 else f"g{m}r{m}b{m}"
-        pal = np.array([bs.read(n) for _ in range(1 << hd.bpp)], dtype=np.uint32)
+        pal = np.zeros(1 << hd.bpp, dtype=np.uint32)
         aux_out["pal"] = pal
         aux_out["pal_format"] = pal_format
     else:
         pal, pal_format = None, None
 
-    # ピクセルをデコード
-    _decode_pixel(
-        pixel,
-        bs.read,
-        _ColorIO("r", hd.bpp, bs.read),
-        progress=progress,
-        progress_step=progress_step,
-    )
+    aux_out["truncated"] = False
+    try:
+        if pal is not None:
+            for i in range(len(pal)):
+                pal[i] = bs.read(n)
+        _decode_pixel(
+            pixel,
+            bs.read,
+            _ColorIO("r", hd.bpp, bs.read),
+            progress=progress,
+            progress_step=progress_step,
+        )
+    except EOFError:
+        if not partial:
+            raise
+        # 途中で切れている。読めたところまでで返す
+        aux_out["truncated"] = True
 
     if hd.type == MachineType.PC88VA:
         # PC-88VAの「一見64K色、実は256色」モード
@@ -400,6 +553,8 @@ def split_pic(buf: BinaryIO | bytes) -> tuple[bytes, bytes]:
         data = bytes(buf)
     else:
         data = buf.read()
+    if data[:4] == b"ExLZ":
+        data = exlz_decompress(data)
 
     # デコードしてサイズを特定
     info: dict[str, Any] = {}
@@ -580,6 +735,9 @@ def _read_header(bs: BitStream) -> PICHeader:
     ```
     """
     magic = bs.read_bytes(3)
+    if magic == b"\xe5PI":
+        # 削除ファイルの痕跡などで先頭に 0xE5 が付いたPICを救済する
+        magic = b"PIC" if bs.read_bytes(1) == b"C" else b""
     if magic != b"PIC":
         raise PicFormatError("Magic not match")
 

@@ -75,3 +75,12 @@ def test_pixel_aspect_msx_flags():
     # MHY: 縦512/424倍補正
     hd = make_header("/MM/MHY/:", w=256, h=256)
     assert ut.pixel_aspect(hd) == Fraction(4, 3) * Fraction(424, 512)
+
+
+def test_parse_author_with_slash():
+    # 実物にあった形: 著者名に日付の "/" が入っている
+    ext = ut.parse_extension_header(
+        "/MM/AU【空人】Version 0.10 by AQUA 05/16 1993./XY00000000/:"
+    )
+    assert ext.author == "【空人】Version 0.10 by AQUA 05/16 1993."
+    assert (ext.x, ext.y) == (0, 0)

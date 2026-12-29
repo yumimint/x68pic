@@ -4,6 +4,7 @@ from x68pic.impl import (
     PicFormatError,
     decode,
     encode,
+    exlz_decompress,
     header,
     new_header,
     split_pic,

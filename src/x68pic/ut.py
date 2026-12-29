@@ -62,6 +62,15 @@ class ExtensionHeader:
         return self.x68_screen == "S"
 
 
+def _looks_like_flag(flag: str) -> bool:
+    """既知フラグの形をしているか（AU著者名の続きとの判別用）。"""
+    return (
+        flag in ("MK", "MY", "MHY")
+        or (flag.startswith("XY") and len(flag) == 10 and flag[2:].isdigit())
+        or (flag.startswith(("MS", "XS", "XF", "AU")) and len(flag) == 3)
+    )
+
+
 def parse_extension_header(comment: str | bytes | None) -> ExtensionHeader | None:
     """PICヘッダの comment から拡張ヘッダを解析する。
 
@@ -104,6 +113,9 @@ def parse_extension_header(comment: str | bytes | None) -> ExtensionHeader | Non
             values["x68_freq"] = flag[2]
         elif flag.startswith("AU"):
             values["author"] = flag[2:]
+        elif "author" in values and not _looks_like_flag(flag):
+            # 著者名に日付の "/" などが入っている場合の続き
+            values["author"] += "/" + flag
         else:
             unknown.append(flag)
     values["unknown_flags"] = tuple(unknown)

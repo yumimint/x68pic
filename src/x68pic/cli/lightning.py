@@ -361,6 +361,7 @@ class decode_with_show:
                 aux_out=self.aux,
                 progress=self._on_progress,
                 progress_step=1,
+                partial=True,
             )
         finally:
             self.viewer.decoding = False
