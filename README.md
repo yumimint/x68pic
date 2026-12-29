@@ -153,6 +153,16 @@ x68pic pics/ png           # ディレクトリでも可。出力先の既定は
   x68pic pic.zip -o png --sheet
   ```
 
+- `--aspect` でアスペクト比（ドット比）を反映できます。判定は `x68pic.ut` によります
+  （拡張ヘッダのXS/XF、GP形式のaw/ah、それ以外は推定）。
+
+  ```sh
+  x68pic pic.zip -o png --aspect resize    # 正方ドットになるよう横幅をリサイズ
+  x68pic pic.zip -o png --aspect metadata  # ピクセルそのまま、PNGのpHYsにドット比を記録
+  ```
+
+  `--sheet` のサムネイルも、指定時は表示比率で描かれます。
+
 #### オプション
 
 ##### --reform ORDER

@@ -9,6 +9,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 import x68pic
+from x68pic import ut
 
 # コンタクトシートのサムネイル枠とラベル高さ
 THUMB_SIZE = (192, 144)
@@ -58,10 +59,20 @@ def _assign_output(rel: Path, used: set[str]) -> Path:
     return out
 
 
-def _thumbnail(image: Image.Image) -> Image.Image:
+def _thumbnail(
+    image: Image.Image, display_aspect: float | None = None
+) -> Image.Image:
     thumb = image.convert("RGB")
-    thumb.thumbnail(THUMB_SIZE, Image.Resampling.LANCZOS)
-    return thumb
+    if display_aspect is None:
+        thumb.thumbnail(THUMB_SIZE, Image.Resampling.LANCZOS)
+        return thumb
+    # 表示アスペクト比で枠に収まるサイズへ
+    box_w, box_h = THUMB_SIZE
+    if box_w / box_h > display_aspect:
+        size = (max(1, round(box_h * display_aspect)), box_h)
+    else:
+        size = (box_w, max(1, round(box_w / display_aspect)))
+    return thumb.resize(size, Image.Resampling.LANCZOS)
 
 
 def _render_sheet(
@@ -113,14 +124,23 @@ def convert_batch(
     sheet: bool = False,
     sheet_cols: int = 8,
     sheet_rows: int = 8,
+    aspect: str | None = None,
 ) -> tuple[int, int, int]:
     """src 内のPICを out_dir へPNGとして書き出す。
 
     壊れたPICは名前を出して飛ばす。戻り値は (成功, 失敗, スキップ) 件数。
     sheet=True なら out_dir/_contact/ にコンタクトシートも作る。
+
+    aspect はアスペクト比（ドット比）の反映方法。判定は x68pic.ut による。
+    - None: 反映しない（ピクセルそのまま）
+    - "metadata": ピクセルはそのままで、PNGのpHYs（dpi比）にドット比を書く
+    - "resize": 正方ドットになるよう横幅をリサイズする（ニアレスト）
+    コンタクトシートのサムネイルは aspect 指定時に表示比率で描く。
     """
     if sheet_cols < 1 or sheet_rows < 1:
         raise ValueError("sheet cols/rows must be >= 1")
+    if aspect not in (None, "metadata", "resize"):
+        raise ValueError(f"aspect must be None, 'metadata' or 'resize', {aspect!r}")
     ok = ng = skipped = 0
     used: set[str] = set()
     entries: list[tuple[str, Image.Image | None]] = []
@@ -148,23 +168,39 @@ def convert_batch(
             print(f"skip (既存): {name}")
             skipped += 1
             continue
+        aux: dict = {}
         try:
-            image = x68pic.decode(io.BytesIO(data))
+            image = x68pic.decode(io.BytesIO(data), aux_out=aux)
         except Exception as e:  # noqa: BLE001 - 壊れたPICで全体を止めない
             print(f"NG: {name}: {e}", file=sys.stderr)
             ng += 1
             if sheet:
                 entries.append((name, None))
             continue
+        pixel_aspect = ut.pixel_aspect(aux["header"])
         if exists:
             print(f"skip (既存): {name}")
             skipped += 1
         else:
             out.parent.mkdir(parents=True, exist_ok=True)
-            image.save(out)
+            if aspect == "resize" and pixel_aspect != 1:
+                width = max(1, round(image.width * float(pixel_aspect)))
+                image.resize(
+                    (width, image.height), Image.Resampling.NEAREST
+                ).save(out)
+            elif aspect == "metadata" and pixel_aspect != 1:
+                # pHYs: dpi_y / dpi_x = ドット比（横/縦）になるよう書く
+                image.save(out, dpi=(72, 72 * float(pixel_aspect)))
+            else:
+                image.save(out)
             ok += 1
         if sheet:
-            entries.append((name, _thumbnail(image)))
+            display = (
+                float(ut.display_aspect(aux["header"]))
+                if aspect is not None
+                else None
+            )
+            entries.append((name, _thumbnail(image, display)))
             if len(entries) >= sheet_cols * sheet_rows:
                 flush_sheet()
 

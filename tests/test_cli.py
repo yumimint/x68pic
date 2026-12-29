@@ -294,3 +294,52 @@ def test_lightning_shuffle_option():
     assert build_parser().parse_args(["--shuffle", "x"]).shuffle is True
     # 打ち間違いも受け付ける
     assert build_parser().parse_args(["--suffle", "x"]).shuffle is True
+
+
+def test_batch_aspect_options(tmp_path):
+    import io
+    import zipfile
+
+    import x68pic
+    from PIL import Image
+
+    from x68pic.cli.batch import convert_batch
+
+    def pic_bytes(comment=None):
+        buf = io.BytesIO()
+        x68pic.encode(
+            buf, Image.new("RGB", (512, 512), (255, 0, 0)), bpp=15,
+            comment=comment,
+        )
+        return buf.getvalue()
+
+    src = tmp_path / "pics.zip"
+    with zipfile.ZipFile(src, "w") as z:
+        z.writestr("native.pic", pic_bytes())  # ドット比1.44
+        z.writestr("square.pic", pic_bytes("/MM/XSS/:"))  # ドット比0.96
+
+    # resize: 横幅がドット比ぶん伸縮する
+    out = tmp_path / "resize"
+    assert convert_batch(src, out, aspect="resize") == (2, 0, 0)
+    with Image.open(out / "native.png") as im:
+        assert im.size == (round(512 * 1.44), 512)
+    with Image.open(out / "square.png") as im:
+        assert im.size == (round(512 * 0.96), 512)
+
+    # metadata: ピクセルそのまま、pHYs(dpi比)にドット比
+    out = tmp_path / "metadata"
+    assert convert_batch(src, out, aspect="metadata") == (2, 0, 0)
+    with Image.open(out / "native.png") as im:
+        assert im.size == (512, 512)
+        dpi_x, dpi_y = im.info["dpi"]
+        assert dpi_y / dpi_x == pytest.approx(1.44, rel=0.01)
+
+    # 指定なし: そのまま
+    out = tmp_path / "plain"
+    assert convert_batch(src, out) == (2, 0, 0)
+    with Image.open(out / "native.png") as im:
+        assert im.size == (512, 512)
+        assert "dpi" not in im.info
+
+    with pytest.raises(ValueError):
+        convert_batch(src, tmp_path / "x", aspect="bogus")

@@ -75,6 +75,12 @@ def build_parser() -> ArgumentParser:
     parser.add_argument("--sheet-rows", type=int, default=8, metavar="N",
                         help="contact sheet rows per sheet (default: 8)")
     parser.add_argument(
+        "--aspect",
+        choices=["metadata", "resize"],
+        help="reflect pixel aspect ratio in batch conversion: "
+        "metadata=PNG pHYs only, resize=resample to square pixels",
+    )
+    parser.add_argument(
         "--force",
         action="store_true",
         help="Specifying this will force the existing file to be overwritten.",
@@ -246,6 +252,7 @@ def main_batch(args: Namespace) -> int:
         sheet=args.sheet,
         sheet_cols=args.sheet_cols,
         sheet_rows=args.sheet_rows,
+        aspect=args.aspect,
     )
     return 1 if ng else 0
 
@@ -255,9 +262,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.input.is_dir() or args.input.suffix.lower() == ".zip":
             return main_batch(args)
-        if args.out is not None or args.sheet:
+        if args.out is not None or args.sheet or args.aspect is not None:
             raise ValueError(
-                "-o/--sheet are only for batch conversion (ZIP / directory input)"
+                "-o/--sheet/--aspect are only for batch conversion "
+                "(ZIP / directory input)"
             )
         if args.input.suffix.lower() != ".pic":
             main_encode(args)
