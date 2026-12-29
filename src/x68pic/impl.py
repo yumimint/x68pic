@@ -2,7 +2,7 @@ import enum
 import io
 from collections import namedtuple
 from collections.abc import Callable, Sequence
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Literal, overload
 
 import numpy as np
 from PIL import Image
@@ -45,6 +45,42 @@ def header(buf: BinaryIO | bytes) -> PICHeader:
         return _read_header(BitStream(unwrap_exlz(buf)))
     except EOFError as e:
         raise PicFormatError(str(e)) from e
+
+
+@overload
+def decode(
+    buf: BinaryIO | bytes,
+    type: Literal["pil"] = "pil",
+    aux_out: dict[str, Any] | None = None,
+    *,
+    progress: Callable[[np.ndarray, int], None] | None = None,
+    progress_step: int | None = None,
+    partial: bool = False,
+) -> Image.Image: ...
+
+
+@overload
+def decode(
+    buf: BinaryIO | bytes,
+    type: None,
+    aux_out: dict[str, Any] | None = None,
+    *,
+    progress: Callable[[np.ndarray, int], None] | None = None,
+    progress_step: int | None = None,
+    partial: bool = False,
+) -> None: ...
+
+
+@overload
+def decode(
+    buf: BinaryIO | bytes,
+    type: str,
+    aux_out: dict[str, Any] | None = None,
+    *,
+    progress: Callable[[np.ndarray, int], None] | None = None,
+    progress_step: int | None = None,
+    partial: bool = False,
+) -> np.ndarray: ...
 
 
 def decode(
