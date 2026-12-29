@@ -130,7 +130,7 @@ def test_split_pic_non_seekable(sample_image):
 def test_cli_truncated_pic_no_traceback(tmp_path, sample_image):
     data = encode_to_bytes(sample_image, bpp=15)
     path = tmp_path / "broken.pic"
-    path.write_bytes(data[: len(data) // 2])
+    path.write_bytes(data[:5])  # ヘッダすら読めない
     result = run_cli(path, cwd=tmp_path)
     assert result.returncode != 0
     assert "Traceback" not in result.stderr
@@ -144,3 +144,27 @@ def test_cli_reform_padding_does_not_crop(tmp_path):
     hd = x68pic.header((tmp_path / "out.pic").read_bytes())
     assert hd.width >= 1000
     assert hd.width / hd.height == pytest.approx(16 / 9, rel=0.02)
+
+
+def test_e5_prefix_rescue(sample_image):
+    # 削除ファイルの痕跡などで先頭に 0xE5 が付いたPIC（実物で確認）
+    data = encode_to_bytes(sample_image, bpp=15)
+    rescued = b"\xe5" + data
+    assert x68pic.header(rescued).width == sample_image.width
+    assert np.array_equal(
+        np.asarray(x68pic.decode(rescued)), np.asarray(x68pic.decode(data))
+    )
+
+
+def test_partial_decode_truncated(sample_image):
+    data = encode_to_bytes(sample_image, bpp=15)
+    cut = data[: len(data) // 2]
+    with pytest.raises(x68pic.PicFormatError):
+        x68pic.decode(cut)
+    aux = {}
+    im = x68pic.decode(cut, aux_out=aux, partial=True)
+    assert im.size == sample_image.size
+    assert aux["truncated"] is True
+    aux = {}
+    x68pic.decode(data, aux_out=aux, partial=True)
+    assert aux["truncated"] is False

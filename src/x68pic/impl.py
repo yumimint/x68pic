@@ -52,6 +52,7 @@ def decode(
     *,
     progress: Callable[[np.ndarray, int], None] | None = None,
     progress_step: int | None = None,
+    partial: bool = False,
 ) -> IMG | None:
     """
     PIC画像ファイルをデコードします
@@ -72,6 +73,8 @@ def decode(
         配列は書き換え続けるので、保持する場合はコピーしてください
     :param progress_step: progress を呼ぶ間隔（ピクセル数）。
         未指定なら画像の横幅ごと
+    :param partial: True なら、途中で切れているPICでも読めたところまで
+        デコードして返す（残りは0）。aux_out["truncated"] が True になる
 
     :returns: デコードされた画像 (NumPy or Pillow Image)
     """
@@ -89,7 +92,12 @@ def decode(
         hd_size = bs.size
         aux_out["header"] = hd
         pixel, format, pal, pal_format = _decode_body(
-            hd, bs, aux_out, progress=progress, progress_step=progress_step
+            hd,
+            bs,
+            aux_out,
+            progress=progress,
+            progress_step=progress_step,
+            partial=partial,
         )
     except EOFError as e:
         raise PicFormatError(str(e)) from e
@@ -116,7 +124,7 @@ def decode(
     return im
 
 
-def _decode_body(hd, bs, aux_out, *, progress=None, progress_step=None):
+def _decode_body(hd, bs, aux_out, *, progress=None, progress_step=None, partial=False):
     dtype = np.uint8 if hd.bpp <= 8 else (np.uint16 if hd.bpp <= 16 else np.uint32)
     pixel = np.zeros((hd.height, hd.width), dtype=dtype)
 
@@ -127,20 +135,29 @@ def _decode_body(hd, bs, aux_out, *, progress=None, progress_step=None):
         m = hd.pal_bits or 0
         n = (m * 3) or 16
         pal_format = "g5r5b5i1" if m == 0 else f"g{m}r{m}b{m}"
-        pal = np.array([bs.read(n) for _ in range(1 << hd.bpp)], dtype=np.uint32)
+        pal = np.zeros(1 << hd.bpp, dtype=np.uint32)
         aux_out["pal"] = pal
         aux_out["pal_format"] = pal_format
     else:
         pal, pal_format = None, None
 
-    # ピクセルをデコード
-    _decode_pixel(
-        pixel,
-        bs.read,
-        _ColorIO("r", hd.bpp, bs.read),
-        progress=progress,
-        progress_step=progress_step,
-    )
+    aux_out["truncated"] = False
+    try:
+        if pal is not None:
+            for i in range(len(pal)):
+                pal[i] = bs.read(n)
+        _decode_pixel(
+            pixel,
+            bs.read,
+            _ColorIO("r", hd.bpp, bs.read),
+            progress=progress,
+            progress_step=progress_step,
+        )
+    except EOFError:
+        if not partial:
+            raise
+        # 途中で切れている。読めたところまでで返す
+        aux_out["truncated"] = True
 
     if hd.type == MachineType.PC88VA:
         # PC-88VAの「一見64K色、実は256色」モード
@@ -580,6 +597,9 @@ def _read_header(bs: BitStream) -> PICHeader:
     ```
     """
     magic = bs.read_bytes(3)
+    if magic == b"\xe5PI":
+        # 削除ファイルの痕跡などで先頭に 0xE5 が付いたPICを救済する
+        magic = b"PIC" if bs.read_bytes(1) == b"C" else b""
     if magic != b"PIC":
         raise PicFormatError("Magic not match")
 

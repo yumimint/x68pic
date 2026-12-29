@@ -145,7 +145,7 @@ def main_encode(args: Namespace):
 
 def main_decode(args: Namespace):
     with args.input.open("rb") as f:
-        im = decode(f)
+        im = decode(f, partial=True)
     assert isinstance(im, Image.Image)
     if args.show:
         im.show()

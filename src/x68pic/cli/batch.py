@@ -170,13 +170,15 @@ def convert_batch(
             continue
         aux: dict = {}
         try:
-            image = x68pic.decode(io.BytesIO(data), aux_out=aux)
+            image = x68pic.decode(io.BytesIO(data), aux_out=aux, partial=True)
         except Exception as e:  # noqa: BLE001 - 壊れたPICで全体を止めない
             print(f"NG: {name}: {e}", file=sys.stderr)
             ng += 1
             if sheet:
                 entries.append((name, None))
             continue
+        if aux.get("truncated"):
+            print(f"救済: {name}: 途中で切れているため読めたところまで変換")
         pixel_aspect = ut.pixel_aspect(aux["header"])
         if exists:
             print(f"skip (既存): {name}")
