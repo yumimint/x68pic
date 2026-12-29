@@ -31,7 +31,9 @@ def str_to_dither(s: str) -> Dither:
 
 def build_parser() -> ArgumentParser:
     parser = ArgumentParser(prog="x68pic")
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {__version__}"
+    )
     parser.add_argument(
         "input", type=Path, help="if - specified, grab image from clipboard."
     )
@@ -70,10 +72,20 @@ def build_parser() -> ArgumentParser:
         action="store_true",
         help="also make contact sheets in <out>/_contact (batch conversion)",
     )
-    parser.add_argument("--sheet-cols", type=int, default=8, metavar="N",
-                        help="contact sheet columns (default: 8)")
-    parser.add_argument("--sheet-rows", type=int, default=8, metavar="N",
-                        help="contact sheet rows per sheet (default: 8)")
+    parser.add_argument(
+        "--sheet-cols",
+        type=int,
+        default=8,
+        metavar="N",
+        help="contact sheet columns (default: 8)",
+    )
+    parser.add_argument(
+        "--sheet-rows",
+        type=int,
+        default=8,
+        metavar="N",
+        help="contact sheet rows per sheet (default: 8)",
+    )
     parser.add_argument(
         "--aspect",
         choices=["metadata", "resize"],

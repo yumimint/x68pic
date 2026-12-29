@@ -18,16 +18,17 @@ http://retropc.net/x68000/software/graphics/pic/picheader.htm
     >>> ext.x68_screen
     'S'
 """
-
+import io
 from dataclasses import dataclass, field
 from fractions import Fraction
+from typing import BinaryIO
 
-from x68pic.impl import MachineType, PICHeader, PicFormatError
+from x68pic.impl import MachineType, PicFormatError, PICHeader
 
 __all__ = [
     "ExtensionHeader",
-    "exlz_decompress",
     "display_aspect",
+    "exlz_decompress",
     "is_square_pixel",
     "parse_extension_header",
     "pixel_aspect",
@@ -192,6 +193,7 @@ def is_square_pixel(header: PICHeader, *, tolerance: float = 0.05) -> bool:
     """
     return abs(float(pixel_aspect(header)) - 1.0) <= tolerance
 
+
 def exlz_decompress(data: bytes) -> bytes:
     """ExLZ形式のデータを展開します。
 
@@ -306,8 +308,22 @@ def exlz_decompress(data: bytes) -> bytes:
             raise PicFormatError("ExLZ decompressed size exceeds header")
 
     if len(out) != orig_size:
-        raise PicFormatError(
-            f"ExLZ decompressed size {len(out)} != header {orig_size}"
-        )
+        raise PicFormatError(f"ExLZ decompressed size {len(out)} != header {orig_size}")
     return bytes(out)
 
+
+def unwrap_exlz(buf: BinaryIO | bytes) -> BinaryIO | bytes:
+    """ExLZで圧縮されていたら展開した bytes を、そうでなければ入力を返す。"""
+
+    if isinstance(buf, (bytes, bytearray)):
+        return exlz_decompress(bytes(buf)) if buf[:4] == b"ExLZ" else buf
+    try:
+        pos = buf.tell()
+        magic = buf.read(4)
+        if magic == b"ExLZ":
+            return exlz_decompress(magic + buf.read())
+        buf.seek(pos)
+        return buf
+    except (OSError, AttributeError):
+        data = buf.read()
+        return exlz_decompress(data) if data[:4] == b"ExLZ" else io.BytesIO(data)

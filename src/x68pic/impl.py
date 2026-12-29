@@ -37,28 +37,12 @@ PICHeader = namedtuple(
 )
 
 
-def _unwrap_exlz(buf: BinaryIO | bytes) -> BinaryIO | bytes:
-    """ExLZで圧縮されていたら展開した bytes を、そうでなければ入力を返す。"""
-    from x68pic.ut import exlz_decompress  # ut が impl を参照するため遅延import
-
-    if isinstance(buf, (bytes, bytearray)):
-        return exlz_decompress(bytes(buf)) if buf[:4] == b"ExLZ" else buf
-    try:
-        pos = buf.tell()
-        magic = buf.read(4)
-        if magic == b"ExLZ":
-            return exlz_decompress(magic + buf.read())
-        buf.seek(pos)
-        return buf
-    except (OSError, AttributeError):
-        data = buf.read()
-        return exlz_decompress(data) if data[:4] == b"ExLZ" else io.BytesIO(data)
-
-
 def header(buf: BinaryIO | bytes) -> PICHeader:
     """PICファイルのヘッダだけを読み出します。ExLZ圧縮にも対応します。"""
+    from x68pic.ut import unwrap_exlz  # ut が impl を参照するため遅延import
+
     try:
-        return _read_header(BitStream(_unwrap_exlz(buf)))
+        return _read_header(BitStream(unwrap_exlz(buf)))
     except EOFError as e:
         raise PicFormatError(str(e)) from e
 
@@ -103,7 +87,9 @@ def decode(
         elif type != "pil":
             raise ValueError(f"{type} is not a valid type")
 
-    bs = BitStream(_unwrap_exlz(buf))
+    from x68pic.ut import unwrap_exlz  # ut が impl を参照するため遅延import
+
+    bs = BitStream(unwrap_exlz(buf))
     aux_out = aux_out if aux_out is not None else {}
     try:
         hd = _read_header(bs)
@@ -561,7 +547,7 @@ class _ColorCache:
 
     def put(self, color: int) -> int:
         """新しい色をキャッシュに登録"""
-        self.color_p = self.color_p.prev  # ty: ignore[unresolved-attribute]
+        self.color_p = self.color_p.prev  # ty: ignore[missing-union-attribute]
         old = self._index.get(self.color_p.color)
         if old is not None:
             old.discard(self.color_p.idx)
@@ -926,14 +912,16 @@ def _quantize(rgb: np.ndarray, bpp: int, dither: Dither | None):
     # Bayer: まずパレットを決め、しきい値で揺らしてから最近傍色へ割り当てる
     pim = image.quantize(colors=colors, dither=Image.Dither.NONE)
     palette = pim.getpalette()
-    pal_rgb = np.array(palette[: colors * 3], dtype=np.float32).reshape(-1, 3)
+    pal_rgb = np.array(palette[: colors * 3], dtype=np.float32).reshape(-1, 3)  # ty: ignore[not-subscriptable]
 
     from x68pic.tools import bayer_matrix
 
     size = 4
     matrix = (bayer_matrix(size).astype(np.float32) + 0.5) / (size * size) - 0.5
     height, width = rgb.shape[:2]
-    threshold = np.tile(matrix, (height // size + 1, width // size + 1))[:height, :width]
+    threshold = np.tile(matrix, (height // size + 1, width // size + 1))[
+        :height, :width
+    ]
     # 量子化ステップの目安として色数から決める
     step = 255 / max(1, round(colors ** (1 / 3)) - 1)
     perturbed = rgb.astype(np.float32) + threshold[..., None] * step

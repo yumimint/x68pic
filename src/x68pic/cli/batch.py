@@ -59,9 +59,7 @@ def _assign_output(rel: Path, used: set[str]) -> Path:
     return out
 
 
-def _thumbnail(
-    image: Image.Image, display_aspect: float | None = None
-) -> Image.Image:
+def _thumbnail(image: Image.Image, display_aspect: float | None = None) -> Image.Image:
     thumb = image.convert("RGB")
     if display_aspect is None:
         thumb.thumbnail(THUMB_SIZE, Image.Resampling.LANCZOS)
@@ -187,9 +185,7 @@ def convert_batch(
             out.parent.mkdir(parents=True, exist_ok=True)
             if aspect == "resize" and pixel_aspect != 1:
                 width = max(1, round(image.width * float(pixel_aspect)))
-                image.resize(
-                    (width, image.height), Image.Resampling.NEAREST
-                ).save(out)
+                image.resize((width, image.height), Image.Resampling.NEAREST).save(out)
             elif aspect == "metadata" and pixel_aspect != 1:
                 # pHYs: dpi_y / dpi_x = ドット比（横/縦）になるよう書く
                 image.save(out, dpi=(72, 72 * float(pixel_aspect)))
@@ -198,9 +194,7 @@ def convert_batch(
             ok += 1
         if sheet:
             display = (
-                float(ut.display_aspect(aux["header"]))
-                if aspect is not None
-                else None
+                float(ut.display_aspect(aux["header"])) if aspect is not None else None
             )
             entries.append((name, _thumbnail(image, display)))
             if len(entries) >= sheet_cols * sheet_rows:
