@@ -65,7 +65,7 @@ RGB順の配列なら `order="rgb"` を指定してください。
 
 #### x68pic-lightning コマンド
 
-`usage: x68pic-lightning [-h] [--step STEP] [--pause [SEC]] [--windowed] [--monitor N] [--square] [--linear] [path ...]`
+`usage: x68pic-lightning [-h] [--step STEP] [--pause [SEC]] [--windowed] [--monitor N] [--square] [--shuffle] [--linear] [path ...]`
 
 簡易PICビューアです。名前の通り稲妻が走ります。
 GLFW + OpenGL でフルスクリーン表示し、アスペクト補正して最大サイズで表示します。
@@ -88,6 +88,7 @@ GLFW + OpenGL でフルスクリーン表示し、アスペクト補正して最
 
 アスペクト補正は、512x512→4:3、768x512→3:2 のように実機の表示比率に寄せます。
 GP形式でヘッダにアスペクト情報（aw/ah）があればそれを使います。
+表示順をランダムにしたい場合は `--shuffle`、
 正方形ピクセルで起動したい場合は `--square`、ウィンドウ表示は `--windowed`、
 表示モニタは `--monitor N` で指定できます。
 

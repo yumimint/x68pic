@@ -15,6 +15,7 @@ GLFW + OpenGL でフルスクリーン表示する。依存は任意依存
 """
 
 import ctypes
+import random
 import sys
 import time
 from argparse import ArgumentParser, ArgumentTypeError
@@ -524,6 +525,12 @@ def build_parser() -> ArgumentParser:
         help="start with square pixels instead of aspect correction (A toggles)",
     )
     parser.add_argument(
+        "--shuffle",
+        "--suffle",
+        action="store_true",
+        help="show images in random order",
+    )
+    parser.add_argument(
         "--linear",
         action="store_true",
         help="linear filtering instead of nearest neighbor (L toggles)",
@@ -573,8 +580,11 @@ def main(argv: list[str] | None = None):
         except Exception as e:  # noqa: BLE001 - 1枚壊れていても次へ進む
             print(f"{type(e).__name__}: {e}: {path!s}", file=sys.stderr)
 
+    pics = collect_pic_paths(args.path)
+    if args.shuffle:
+        random.shuffle(pics)
     try:
-        for pic in collect_pic_paths(args.path):
+        for pic in pics:
             view(pic)
     except Escape:
         return 0

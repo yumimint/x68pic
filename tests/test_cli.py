@@ -296,3 +296,12 @@ def test_lightning_enter_during_decode_skips_only_decode(tmp_path):
     # 途中経過1回 + 完成画像1回だけ（残りの途中経過は表示されない）
     assert viewer.shown == 2
     assert viewer.decoding is False
+
+
+def test_lightning_shuffle_option():
+    from x68pic.cli.lightning import build_parser
+
+    assert build_parser().parse_args(["x"]).shuffle is False
+    assert build_parser().parse_args(["--shuffle", "x"]).shuffle is True
+    # 打ち間違いも受け付ける
+    assert build_parser().parse_args(["--suffle", "x"]).shuffle is True
