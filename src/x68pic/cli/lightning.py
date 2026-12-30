@@ -485,6 +485,32 @@ def str_to_pause(s: str) -> float | str:
     return value
 
 
+def parse_args(argv: list[str] | None = None):
+    """--pause は秒数を省略できるため、次が数値でなければパスとみなす。
+
+    そのままだと ``--pause d:/emu/x68`` のパスを秒数として読んでしまうので、
+    秒数なしの --pause は引数列の末尾へ移してから argparse に渡す。
+    """
+    if argv is None:
+        argv = sys.argv[1:]
+    argv = list(argv)
+    i = 0
+    while i < len(argv):
+        if (
+            argv[i] == "--pause"
+            and i + 1 < len(argv)
+            and not argv[i + 1].startswith("-")
+        ):
+            try:
+                float(argv[i + 1])
+            except ValueError:
+                # 次は秒数ではないので、--pause は秒数なし指定
+                argv.append(argv.pop(i))
+                continue
+        i += 1
+    return build_parser().parse_args(argv)
+
+
 def build_parser() -> ArgumentParser:
     parser = ArgumentParser(prog="x68pic-lightning")
     parser.add_argument("path", type=Path, nargs="*")
@@ -532,7 +558,7 @@ def build_parser() -> ArgumentParser:
 
 def main(argv: list[str] | None = None):
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parse_args(argv)
     if glfw is None:
         print(
             "glfw / PyOpenGL が必要です: pip install 'x68pic[lightning]'",

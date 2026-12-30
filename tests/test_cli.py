@@ -186,12 +186,20 @@ def test_cli_batch_rejects_encode_options(tmp_path):
 
 
 def test_lightning_pause_argument():
-    from x68pic.cli.lightning import build_parser
+    from x68pic.cli.lightning import parse_args
 
-    parser = build_parser()
-    assert parser.parse_args(["somewhere"]).pause == "unset"
-    assert parser.parse_args(["somewhere", "--pause"]).pause is None
-    assert parser.parse_args(["somewhere", "--pause", "2.5"]).pause == 2.5
+    assert parse_args(["somewhere"]).pause == "unset"
+    assert parse_args(["somewhere", "--pause"]).pause is None
+    assert parse_args(["somewhere", "--pause", "2.5"]).pause == 2.5
+    # --pause をパスより前に置いても、パスを秒数として読まない
+    args = parse_args(["--pause", "somewhere"])
+    assert args.pause is None
+    assert [str(p) for p in args.path] == ["somewhere"]
+    args = parse_args(["--pause", "somewhere", "--shuffle"])
+    assert args.pause is None and args.shuffle
+    args = parse_args(["--pause", "2.5", "somewhere"])
+    assert args.pause == 2.5
+    assert [str(p) for p in args.path] == ["somewhere"]
 
 
 def test_cli_batch_contact_sheet(tmp_path):
