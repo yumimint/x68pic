@@ -140,14 +140,10 @@ _X68_DOT_ASPECT = {
 def pixel_aspect(header: PICHeader) -> Fraction:
     """1ドットの縦横比（横/縦）を返す。1なら正方形ドット。
 
-    判定材料は優先順に、GPヘッダの aw/ah、PIC拡張ヘッダ
-    （XS/XF/MS/MK/MY/MHY）、機種タイプと解像度からの推定。
+    判定材料は優先順に、GP（統一拡張PIC）の mode と aw/ah、
+    PIC拡張ヘッダ（XS/XF/MS/MK/MY/MHY）、機種タイプと解像度からの推定。
     """
     ext = parse_extension_header(header.comment)
-
-    # GP形式は aw/ah にドット比（本当の比率）が入る。デフォルト1:1は正方ドット
-    if header.type is MachineType.GP and header.aw and header.ah:
-        return Fraction(header.aw, header.ah)
 
     # MSX由来のフラグがある場合
     if ext is not None and (ext.mk or ext.my or ext.mhy):
@@ -161,6 +157,18 @@ def pixel_aspect(header: PICHeader) -> Fraction:
         if ext.mhy:
             aspect *= Fraction(424, 512)
         return aspect
+
+    # GP（統一拡張PIC）は mode でドット比が決まる (APICG.r のソースより):
+    # mode 0 = 1:1 (正方ドット)、mode 1 = X68K、mode 15 = 汎用で
+    # aw/ah の比率ワードが意味を持つ (APICG 自身は比率ワード未使用)
+    if header.type is MachineType.GP:
+        if header.mode == 0:
+            return Fraction(1)
+        if header.mode == 1:
+            return _X68_DOT_ASPECT[("N", "H")]
+        if header.aw and header.ah:
+            return Fraction(header.aw, header.ah)
+        return Fraction(1)
 
     if header.type is MachineType.X68:
         if ext is not None:
