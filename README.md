@@ -247,6 +247,12 @@ x68pic --reform 4:3,512x512 -
 
 ## 開発
 
+コミット時に Ruff のチェックとフォーマットを自動実行するには、クローンごとに一度だけ pre-commit フックを登録してください。
+
+```sh
+uv run pre-commit install
+```
+
 テストは pytest で実行できます。
 
 ```sh

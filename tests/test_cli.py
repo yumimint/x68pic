@@ -186,12 +186,20 @@ def test_cli_batch_rejects_encode_options(tmp_path):
 
 
 def test_lightning_pause_argument():
-    from x68pic.cli.lightning import build_parser
+    from x68pic.cli.lightning import parse_args
 
-    parser = build_parser()
-    assert parser.parse_args(["somewhere"]).pause == "unset"
-    assert parser.parse_args(["somewhere", "--pause"]).pause is None
-    assert parser.parse_args(["somewhere", "--pause", "2.5"]).pause == 2.5
+    assert parse_args(["somewhere"]).pause == "unset"
+    assert parse_args(["somewhere", "--pause"]).pause is None
+    assert parse_args(["somewhere", "--pause", "2.5"]).pause == 2.5
+    # --pause をパスより前に置いても、パスを秒数として読まない
+    args = parse_args(["--pause", "somewhere"])
+    assert args.pause is None
+    assert [str(p) for p in args.path] == ["somewhere"]
+    args = parse_args(["--pause", "somewhere", "--shuffle"])
+    assert args.pause is None and args.shuffle
+    args = parse_args(["--pause", "2.5", "somewhere"])
+    assert args.pause == 2.5
+    assert [str(p) for p in args.path] == ["somewhere"]
 
 
 def test_cli_batch_contact_sheet(tmp_path):
@@ -205,7 +213,14 @@ def test_cli_batch_contact_sheet(tmp_path):
 
     out = tmp_path / "png"
     result = run_cli(
-        archive, "-o", out, "--sheet", "--sheet-cols", "2", "--sheet-rows", "2",
+        archive,
+        "-o",
+        out,
+        "--sheet",
+        "--sheet-cols",
+        "2",
+        "--sheet-rows",
+        "2",
         cwd=tmp_path,
     )
     assert result.returncode == 1  # broken.pic がある
@@ -221,7 +236,14 @@ def test_cli_batch_contact_sheet(tmp_path):
 
     # 再実行はシートもスキップ
     result = run_cli(
-        archive, "-o", out, "--sheet", "--sheet-cols", "2", "--sheet-rows", "2",
+        archive,
+        "-o",
+        out,
+        "--sheet",
+        "--sheet-cols",
+        "2",
+        "--sheet-rows",
+        "2",
         cwd=tmp_path,
     )
     assert "コンタクトシート: 0枚作成, 2枚スキップ" in result.stdout
@@ -250,12 +272,11 @@ def test_lightning_enter_during_decode_skips_only_decode(tmp_path):
     """展開中のEnterは画像を飛ばさず、完成画像を表示してpauseに入る。"""
     import io
 
-    import x68pic
+    import numpy as np
     from PIL import Image
 
+    import x68pic
     from x68pic.cli.lightning import decode_with_show
-
-    import numpy as np
 
     rng = np.random.default_rng(0)
     noise = Image.fromarray(rng.integers(0, 256, (64, 64, 3), dtype=np.uint8))
@@ -300,15 +321,17 @@ def test_batch_aspect_options(tmp_path):
     import io
     import zipfile
 
-    import x68pic
     from PIL import Image
 
+    import x68pic
     from x68pic.cli.batch import convert_batch
 
     def pic_bytes(comment=None):
         buf = io.BytesIO()
         x68pic.encode(
-            buf, Image.new("RGB", (512, 512), (255, 0, 0)), bpp=15,
+            buf,
+            Image.new("RGB", (512, 512), (255, 0, 0)),
+            bpp=15,
             comment=comment,
         )
         return buf.getvalue()

@@ -256,9 +256,7 @@ def encode_color(
         # v と共通の i を jointly 選ぶ。汎用的な関数にするつもりだったけれど
         # ココだけ例外です^^;
         weights = {"r": 0.299, "g": 0.587, "b": 0.114}
-        target = {
-            ch: np.rint(rgb[ch].astype(np.float32) * 63 / 255) for ch in "rgb"
-        }
+        target = {ch: np.rint(rgb[ch].astype(np.float32) * 63 / 255) for ch in "rgb"}
         best = None
         for i in (0, 1):
             fields = {}
@@ -272,13 +270,14 @@ def encode_color(
                 best = (error, i, fields)
             else:
                 better = error < best[0]
-                fields = {
-                    ch: np.where(better, fields[ch], best[2][ch]) for ch in "rgb"
-                }
-                best = (np.where(better, error, best[0]),
-                        np.where(better, i, best[1]), fields)
+                fields = {ch: np.where(better, fields[ch], best[2][ch]) for ch in "rgb"}
+                best = (
+                    np.where(better, error, best[0]),
+                    np.where(better, i, best[1]),
+                    fields,
+                )
         _, i_bit, fields = best
-        c = i_bit.astype(dtype)
+        c = i_bit.astype(dtype)  # ty: ignore[missing-union-attribute]
         for ch in "rgb":
             c = c | colorf[ch].put(fields[ch].astype(dtype), inbits=colorf[ch].bits)
         return c

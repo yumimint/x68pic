@@ -70,9 +70,7 @@ def test_decode_color_order():
     assert decode_color(color, "g5r5b5", order="bgr")[0, 0].tolist() == [0, 0, 255]
 
 
-@pytest.mark.parametrize(
-    "func", [bayer_dither_grayscale, floyd_dither_grayscale]
-)
+@pytest.mark.parametrize("func", [bayer_dither_grayscale, floyd_dither_grayscale])
 @pytest.mark.parametrize("bits", [1, 4, 5])
 def test_dither_grayscale_levels(func, bits):
     rng = np.random.default_rng(0)
@@ -90,9 +88,7 @@ def test_floyd_dither_keeps_average():
     assert abs(out.astype(float).mean() - 128) < 4
 
 
-@pytest.mark.parametrize(
-    "func", [bayer_dither_grayscale, floyd_dither_grayscale]
-)
+@pytest.mark.parametrize("func", [bayer_dither_grayscale, floyd_dither_grayscale])
 @pytest.mark.parametrize("bits", [0, 8])
 def test_dither_grayscale_invalid_bits(func, bits):
     with pytest.raises(ValueError):

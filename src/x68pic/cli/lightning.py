@@ -43,9 +43,8 @@ class Escape(Exception):
 
 WINNAME = "x68pic-lightning"
 
-def compute_viewport(
-    fb_w: int, fb_h: int, aspect: float
-) -> tuple[int, int, int, int]:
+
+def compute_viewport(fb_w: int, fb_h: int, aspect: float) -> tuple[int, int, int, int]:
     """アスペクト比を保って最大化し中央配置するビューポート (x, y, w, h)。"""
     if fb_w <= 0 or fb_h <= 0 or aspect <= 0:
         return 0, 0, max(fb_w, 0), max(fb_h, 0)
@@ -168,12 +167,30 @@ class Viewer:
         # 位置 (x, y) と UV。画像は上から下なので V を反転する
         vertices = np.array(
             [
-                -1, -1, 0, 1,
-                1, -1, 1, 1,
-                1, 1, 1, 0,
-                -1, -1, 0, 1,
-                1, 1, 1, 0,
-                -1, 1, 0, 0,
+                -1,
+                -1,
+                0,
+                1,
+                1,
+                -1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                0,
+                -1,
+                -1,
+                0,
+                1,
+                1,
+                1,
+                1,
+                0,
+                -1,
+                1,
+                0,
+                0,
             ],
             dtype=np.float32,
         )
@@ -189,7 +206,11 @@ class Viewer:
         GL.glVertexAttribPointer(0, 2, GL.GL_FLOAT, GL.GL_FALSE, stride, None)
         GL.glEnableVertexAttribArray(1)
         GL.glVertexAttribPointer(
-            1, 2, GL.GL_FLOAT, GL.GL_FALSE, stride,
+            1,
+            2,
+            GL.GL_FLOAT,
+            GL.GL_FALSE,
+            stride,
             ctypes.c_void_p(2 * vertices.itemsize),
         )
         self.texture = GL.glGenTextures(1)
@@ -226,7 +247,8 @@ class Viewer:
             self.corrected = not self.corrected
             self._aspect_dirty = True
             print(
-                "アスペクト補正: " + ("実機表示比率" if self.corrected else "正方形ピクセル"),
+                "アスペクト補正: "
+                + ("実機表示比率" if self.corrected else "正方形ピクセル"),
                 file=sys.stderr,
             )
         elif key == glfw.KEY_F:
@@ -283,14 +305,28 @@ class Viewer:
         GL.glBindTexture(GL.GL_TEXTURE_2D, self.texture)
         if self._tex_size != (width, height):
             GL.glTexImage2D(
-                GL.GL_TEXTURE_2D, 0, GL.GL_RGB8, width, height, 0,
-                GL.GL_RGB, GL.GL_UNSIGNED_BYTE, np.ascontiguousarray(rgb),
+                GL.GL_TEXTURE_2D,
+                0,
+                GL.GL_RGB8,
+                width,
+                height,
+                0,
+                GL.GL_RGB,
+                GL.GL_UNSIGNED_BYTE,
+                np.ascontiguousarray(rgb),
             )
             self._tex_size = (width, height)
         else:
             GL.glTexSubImage2D(
-                GL.GL_TEXTURE_2D, 0, 0, 0, width, height,
-                GL.GL_RGB, GL.GL_UNSIGNED_BYTE, np.ascontiguousarray(rgb),
+                GL.GL_TEXTURE_2D,
+                0,
+                0,
+                0,
+                width,
+                height,
+                GL.GL_RGB,
+                GL.GL_UNSIGNED_BYTE,
+                np.ascontiguousarray(rgb),
             )
         self._draw()
         self._check_events()
@@ -416,9 +452,7 @@ def collect_pic_paths(paths: Iterable[Path]) -> list[Path]:
     for path in paths:
         if path.is_dir():
             found.extend(
-                p
-                for p in path.rglob("*")
-                if p.is_file() and p.suffix.lower() == ".pic"
+                p for p in path.rglob("*") if p.is_file() and p.suffix.lower() == ".pic"
             )
         elif path.suffix.lower() == ".pic":
             found.append(path)
@@ -449,6 +483,32 @@ def str_to_pause(s: str) -> float | str:
     if value <= 0:
         raise ArgumentTypeError(f"SEC must be > 0, {s} given")
     return value
+
+
+def parse_args(argv: list[str] | None = None):
+    """--pause は秒数を省略できるため、次が数値でなければパスとみなす。
+
+    そのままだと ``--pause d:/emu/x68`` のパスを秒数として読んでしまうので、
+    秒数なしの --pause は引数列の末尾へ移してから argparse に渡す。
+    """
+    if argv is None:
+        argv = sys.argv[1:]
+    argv = list(argv)
+    i = 0
+    while i < len(argv):
+        if (
+            argv[i] == "--pause"
+            and i + 1 < len(argv)
+            and not argv[i + 1].startswith("-")
+        ):
+            try:
+                float(argv[i + 1])
+            except ValueError:
+                # 次は秒数ではないので、--pause は秒数なし指定
+                argv.append(argv.pop(i))
+                continue
+        i += 1
+    return build_parser().parse_args(argv)
 
 
 def build_parser() -> ArgumentParser:
@@ -498,7 +558,7 @@ def build_parser() -> ArgumentParser:
 
 def main(argv: list[str] | None = None):
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parse_args(argv)
     if glfw is None:
         print(
             "glfw / PyOpenGL が必要です: pip install 'x68pic[lightning]'",

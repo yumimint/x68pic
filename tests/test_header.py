@@ -29,7 +29,14 @@ def test_header_japanese_comment():
 
 def test_new_header_gp_fields():
     head = x68pic.new_header(
-        bpp=8, width=320, height=240, type=MT.GP, sx=10, sy=20, aw=4, ah=3,
+        bpp=8,
+        width=320,
+        height=240,
+        type=MT.GP,
+        sx=10,
+        sy=20,
+        aw=4,
+        ah=3,
         pal_bits=5,
     )
     hd = x68pic.header(head)

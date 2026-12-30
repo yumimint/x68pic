@@ -107,8 +107,12 @@ def test_comment_surrogate_roundtrip():
     data = encode_to_bytes(Image.new("RGB", (4, 4)), comment=b"\xff\xfeabc")
     hd = x68pic.header(data)
     head = x68pic.new_header(
-        bpp=hd.bpp, width=hd.width, height=hd.height,
-        type=hd.type, mode=hd.mode, comment=hd.comment,
+        bpp=hd.bpp,
+        width=hd.width,
+        height=hd.height,
+        type=hd.type,
+        mode=hd.mode,
+        comment=hd.comment,
     )
     assert x68pic.header(head).comment == hd.comment
 

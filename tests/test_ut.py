@@ -4,9 +4,10 @@ from x68pic import ut
 from x68pic.impl import MachineType, PICHeader
 
 
-def make_header(comment="", type=MachineType.X68, bpp=15, w=512, h=512,
-                aw=None, ah=None):
-    return PICHeader(comment, 0, type, bpp, w, h, None, None, aw, ah, None)
+def make_header(
+    comment="", type=MachineType.X68, bpp=15, w=512, h=512, aw=None, ah=None, mode=0
+):
+    return PICHeader(comment, mode, type, bpp, w, h, None, None, aw, ah, None)
 
 
 def test_parse_extension_header_examples():
@@ -58,13 +59,20 @@ def test_pixel_aspect_x68():
 
 
 def test_pixel_aspect_gp():
-    # aw/ah はドット比。1:1なら正方ドット
+    # 統一拡張PIC: mode 0 = 1:1 (正方ドット)。aw/ah は見ない
     hd = make_header(type=MachineType.GP, w=640, h=400, aw=1, ah=1)
     assert ut.pixel_aspect(hd) == 1
     assert ut.display_aspect(hd) == Fraction(8, 5)
     assert ut.is_square_pixel(hd)
-
     hd = make_header(type=MachineType.GP, aw=36, ah=25)
+    assert ut.pixel_aspect(hd) == 1
+
+    # mode 1 = X68K ドット比
+    hd = make_header(type=MachineType.GP, mode=1, aw=1, ah=1)
+    assert ut.pixel_aspect(hd) == Fraction(144, 100)
+
+    # mode 15 = 汎用。aw/ah の比率ワードがドット比
+    hd = make_header(type=MachineType.GP, mode=15, aw=36, ah=25)
     assert ut.pixel_aspect(hd) == Fraction(144, 100)
 
 

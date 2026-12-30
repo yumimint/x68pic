@@ -2,6 +2,7 @@
 
 コメント領域に埋め込まれるPIC拡張ヘッダの解析と、それを踏まえた
 アスペクト比（ドット比・表示比率）の判定を提供する。
+ExLZ圧縮（PICとしてはイレギュラーな形式）の展開もここに置く。
 
 拡張ヘッダの仕様は以下を参照した。
 http://retropc.net/x68000/software/graphics/pic/picheader.htm
@@ -18,14 +19,17 @@ http://retropc.net/x68000/software/graphics/pic/picheader.htm
     'S'
 """
 
+import io
 from dataclasses import dataclass, field
 from fractions import Fraction
+from typing import BinaryIO
 
-from x68pic.impl import MachineType, PICHeader
+from x68pic.impl import MachineType, PicFormatError, PICHeader
 
 __all__ = [
     "ExtensionHeader",
     "display_aspect",
+    "exlz_decompress",
     "is_square_pixel",
     "parse_extension_header",
     "pixel_aspect",
@@ -136,14 +140,10 @@ _X68_DOT_ASPECT = {
 def pixel_aspect(header: PICHeader) -> Fraction:
     """1ドットの縦横比（横/縦）を返す。1なら正方形ドット。
 
-    判定材料は優先順に、GPヘッダの aw/ah、PIC拡張ヘッダ
-    （XS/XF/MS/MK/MY/MHY）、機種タイプと解像度からの推定。
+    判定材料は優先順に、GP（統一拡張PIC）の mode と aw/ah、
+    PIC拡張ヘッダ（XS/XF/MS/MK/MY/MHY）、機種タイプと解像度からの推定。
     """
     ext = parse_extension_header(header.comment)
-
-    # GP形式は aw/ah にドット比（本当の比率）が入る。デフォルト1:1は正方ドット
-    if header.type is MachineType.GP and header.aw and header.ah:
-        return Fraction(header.aw, header.ah)
 
     # MSX由来のフラグがある場合
     if ext is not None and (ext.mk or ext.my or ext.mhy):
@@ -157,6 +157,18 @@ def pixel_aspect(header: PICHeader) -> Fraction:
         if ext.mhy:
             aspect *= Fraction(424, 512)
         return aspect
+
+    # GP（統一拡張PIC）は mode でドット比が決まる (APICG.r のソースより):
+    # mode 0 = 1:1 (正方ドット)、mode 1 = X68K、mode 15 = 汎用で
+    # aw/ah の比率ワードが意味を持つ (APICG 自身は比率ワード未使用)
+    if header.type is MachineType.GP:
+        if header.mode == 0:
+            return Fraction(1)
+        if header.mode == 1:
+            return _X68_DOT_ASPECT[("N", "H")]
+        if header.aw and header.ah:
+            return Fraction(header.aw, header.ah)
+        return Fraction(1)
 
     if header.type is MachineType.X68:
         if ext is not None:
@@ -189,3 +201,138 @@ def is_square_pixel(header: PICHeader, *, tolerance: float = 0.05) -> bool:
     768x512モードのドット比0.96は「ほぼ正方形」として True になる。
     """
     return abs(float(pixel_aspect(header)) - 1.0) <= tolerance
+
+
+def exlz_decompress(data: bytes) -> bytes:
+    """ExLZ形式のデータを展開します。
+
+    ExLZは Final Max-Speed (SxT) などで使われた圧縮形式で、
+    PICファイルが丸ごと圧縮されていることがあります。
+    ヘッダは ``ExLZ`` + 2バイト + 展開後サイズ(BE32) + 圧縮サイズ(BE32)。
+    展開ルーチンはディスク同梱の ExLZz.X を解析して移植しました。
+    """
+    if len(data) < 14 or data[:4] != b"ExLZ":
+        raise PicFormatError("not ExLZ data")
+    orig_size = int.from_bytes(data[6:10], "big")
+    comp_size = int.from_bytes(data[10:14], "big")
+    src = data[14 : 14 + comp_size]
+    if len(src) < comp_size:
+        raise PicFormatError("truncated ExLZ data")
+    if orig_size > 256 * 1024 * 1024:
+        raise PicFormatError(f"ExLZ original size {orig_size} is too large")
+
+    out = bytearray()
+    pos = 0
+    flag = 0
+    nbits = 1  # 最初の getbit でフラグバイトを読み込む
+
+    def getbit() -> int:
+        nonlocal pos, flag, nbits
+        nbits -= 1
+        if nbits == 0:
+            if pos >= len(src):
+                raise PicFormatError("truncated ExLZ stream")
+            flag = src[pos]
+            pos += 1
+            nbits = 8
+        bit = flag >> 7
+        flag = (flag << 1) & 0xFF
+        return bit
+
+    def nextbyte() -> int:
+        nonlocal pos
+        if pos >= len(src):
+            raise PicFormatError("truncated ExLZ stream")
+        b = src[pos]
+        pos += 1
+        return b
+
+    def copy(offset: int, length: int):
+        # offset は現在位置からの符号付き変位 (負)
+        start = len(out) + offset
+        if start < 0:
+            raise PicFormatError("ExLZ copy offset out of range")
+        for i in range(length):
+            out.append(out[start + i])
+
+    def addx(d5: int) -> int:
+        # addx.b d5,d5 (X = 直前の getbit) 相当。d5 は 0xFF から始まる
+        return ((d5 << 1) + getbit()) & 0xFF
+
+    while True:
+        if getbit():
+            out.append(nextbyte())
+            continue
+        if not getbit():
+            # 長さ2の短い一致
+            if not getbit():
+                b = nextbyte()
+                if b == 0xFF:
+                    break  # 終端
+                copy(b - 0x100, 2)
+            else:
+                d5 = 0xFF
+                for _ in range(3):
+                    d5 = addx(d5)
+                word = ((d5 << 8) | nextbyte()) - 0x100
+                copy(word - 0x10000 if word >= 0x8000 else word, 2)
+            continue
+        # 長い一致: まず変位
+        d5 = addx(0xFF)
+        if getbit():
+            word = (d5 << 8) | nextbyte()
+            offset = word - 0x10000 if word >= 0x8000 else word
+        else:
+            d4 = 0x200
+            for _ in range(3):
+                if getbit():
+                    break
+                d5 = addx(d5)
+                d4 *= 2
+            word = (((d5 << 8) | nextbyte()) - d4) & 0xFFFF
+            offset = word - 0x10000 if word >= 0x8000 else word
+        # 長さ: ユーナリ符号 + 拡張
+        if getbit():
+            length = 3
+        elif getbit():
+            length = 4
+        elif getbit():
+            length = 5
+        elif getbit():
+            length = 6
+        elif not getbit():
+            if getbit():
+                length = nextbyte() + 0x11
+            else:
+                d0 = 0
+                for _ in range(3):
+                    d0 = (d0 << 1) | getbit()
+                length = 9 + d0
+        elif not getbit():
+            length = 7
+        else:
+            length = 8
+        copy(offset, length)
+        if len(out) > orig_size:
+            raise PicFormatError("ExLZ decompressed size exceeds header")
+
+    if len(out) != orig_size:
+        raise PicFormatError(f"ExLZ decompressed size {len(out)} != header {orig_size}")
+    return bytes(out)
+
+
+def unwrap_exlz(buf: BinaryIO | bytes) -> BinaryIO | bytes:
+    """ExLZで圧縮されていたら展開した bytes を、そうでなければ入力を返す。"""
+
+    if isinstance(buf, (bytes, bytearray)):
+        return exlz_decompress(bytes(buf)) if buf[:4] == b"ExLZ" else buf
+    try:
+        pos = buf.tell()
+        magic = buf.read(4)
+        if magic == b"ExLZ":
+            return exlz_decompress(magic + buf.read())
+        buf.seek(pos)
+        return buf
+    except (OSError, AttributeError):
+        data = buf.read()
+        return exlz_decompress(data) if data[:4] == b"ExLZ" else io.BytesIO(data)
